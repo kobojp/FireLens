@@ -33,7 +33,7 @@ npm.cmd -v
 | 分支與基準 | 發版來源分支 `kobojp/滅火器燈具水帶管理照片`。發版前基準 `3772de3` 是歷史 v1.13.0 發布紀錄，已核對當時 origin/main 一致。 |
 | 工作目錄 | 原始碼 v1.14.0，SQLite schema 14。發版前核對有 49 個追蹤檔已修改、19 個未追蹤檔。以當下 git status 及 TASKS 為準。 |
 | 另一工作樹 | 原始目錄的本機 main 在 `15796e4`，TASKS 仍為歷史 v1.12.0 開發狀態，簡短狀態 55 列，含其自己的後端、設定及 CI 修改。唯讀保留。兩處是同一 Git 儲存庫的不同工作樹，未提交檔案各自獨立。無證據可推論 Orca 何時或為何建立工作樹。 |
-| 正式發版 | 檢查 TASKS 的 R14 與 GitHub Release。發版前最近核驗的歷史 Release v1.13.0 指向 `774e23d`。本次說明見 `docs/releases/v1.14.0.md`。 |
+| 正式發版 | [Release v1.14.0](https://github.com/kobojp/FireLens/releases/tag/v1.14.0) 指向 `4f37b1b`。已回讀 Latest 與五項資產並通過簽章及雜湊核對，正式雜湊與 CI 見 TASKS 的 R14。本次說明見 `docs/releases/v1.14.0.md`。 |
 
 **換對話請沿用同一資料夾。** 從其他機器接手請核對正式 Tag、下列來源及測試。檢查本機尚未提交的工作，不得直接覆蓋或清理另一工作樹。
 
@@ -94,7 +94,7 @@ tests/test_tree_folders.py
 
 ## 5. 證據與重跑方式
 
-**最近產品建置**見 TASKS「PANEL-3」及本機 `docs/panel-final.log`、`docs/panel-final.exit`。退出碼 0，pytest 346 通過、1 警告，Vitest 42 檔 255 通過。Ruff 格式 104 檔與 check、npm lint、TS／Vite、版本、隔離 EXE self-test、繁中 Setup、portable／installer 更新 READY／HEALTHY、7 種故障注入與復原通過。Graphify 1,508 節點、3,830 邊、91 社群。下表為此次實檔 SHA-256，未發布。
+**最近本機建置**見 TASKS「PANEL-3」及本機 `docs/panel-final.log`、`docs/panel-final.exit`。退出碼 0，pytest 346 通過、1 警告，Vitest 42 檔 255 通過。Ruff 格式 104 檔與 check、npm lint、TS／Vite、版本、隔離 EXE self-test、繁中 Setup、portable／installer 更新 READY／HEALTHY、7 種故障注入與復原通過。Graphify 1,508 節點、3,830 邊、91 社群。下表為發版前本機建置的 SHA-256。正式下載檔請以 TASKS 的 R14 為準。
 
 | 本機產物 | SHA-256 |
 |---|---|
