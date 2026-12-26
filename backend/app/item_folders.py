@@ -10,6 +10,7 @@ import stat
 from pathlib import Path
 
 from .scan_jobs import scan_job_status
+from .settings import custom_slots_for, reindex_slots, required_for
 from .storage import StorageConflict, StorageError
 
 WINDOWS_RESERVED = {
@@ -51,8 +52,8 @@ def rename_item_folder(
     row = conn.execute(
         """
         SELECT i.id, i.root_id, i.code, i.relative_path, r.path AS root_path,
-               r.is_cloud_stream
-        FROM item i JOIN root r ON r.id=i.root_id WHERE i.id=?
+               r.is_cloud_stream,c.code AS category_code,c.slots_json,c.filename_aliases_json
+        FROM item i JOIN root r ON r.id=i.root_id JOIN category c ON c.id=i.category_id WHERE i.id=?
         """,
         (item_id,),
     ).fetchone()
@@ -102,6 +103,10 @@ def rename_item_folder(
     if any(not str(photo["relative_path"]).startswith(old_relative + "/") for photo in photos):
         raise StorageError("照片索引路徑與設備資料夾不一致，請先重新掃描")
 
+    category = row["category_code"]
+    required = required_for(conn, category, clean, row["slots_json"])
+    custom = custom_slots_for(conn, category)
+    aliases = json.loads(row["filename_aliases_json"])
     renamed = False
     try:
         with conn:
@@ -113,6 +118,7 @@ def rename_item_folder(
                 """,
                 (clean, new_relative, target.stat().st_mtime_ns, item_id),
             )
+            reindex_slots(conn, item_id, category, required, custom, aliases)
             for photo in photos:
                 new_photo_path = new_relative + str(photo["relative_path"])[len(old_relative) :]
                 conn.execute(

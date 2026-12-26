@@ -23,20 +23,20 @@ describe('M19-C exact duplicates user workflow', () => {
     )
     expect(html).toContain('跨設備')
     expect(html).toContain('開始重複掃描')
-    expect(html).toContain('增量掃描（預設）')
-    expect(html).toContain('完整重新掃描')
+    expect(html).toContain('增量掃描')
+    expect(html).toContain('完整掃描')
     expect(html).toContain('取消掃描')
     expect(html).toContain('匯出 CSV')
     expect(html).toContain('匯出 Excel')
   })
 
-  it('integrates into quality inspector but never automatically starts scanning', () => {
+  it('has its own main tab but never automatically starts scanning', () => {
     const html = renderToStaticMarkup(
       <PhotoQualityView roots={roots} defaultRootId={1} onOpenItem={() => undefined} />,
     )
-    expect(html).toContain('重複圖片')
-    expect(view).toContain("setMode('duplicates')")
-    expect(view).toContain('<DuplicatePhotoPanel roots={roots}')
+    expect(html).not.toContain('重複圖片')
+    expect(view).not.toContain('<DuplicatePhotoPanel')
+    expect(app).toMatch(/>照片品質檢查<.*\r?\n.*>重複照片<.*\r?\n.*>設定</)
     expect(panel).toContain('onClick={() => void startScan()}')
     expect(api).toContain("duplicateScan: (rootId: number, full: boolean)")
     expect(api).toContain("duplicateGallery: (rootId: number, params: URLSearchParams)")

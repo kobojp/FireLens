@@ -26,6 +26,19 @@ export function branchPathKey(path: Pick<TreeNode, 'type' | 'key'>[]): string {
   return path.map((node) => node.type + ':' + encodeURIComponent(node.key)).join('/')
 }
 
+/** Collect folder keys, never equipment leaves, including branches with no equipment yet. */
+export function allBranchKeys(nodes: TreeNode[]): string[] {
+  const keys: string[] = []
+  function visit(node: TreeNode, parents: TreeNode[]) {
+    if (node.type === 'item') return
+    const path = [...parents, node]
+    keys.push(branchPathKey(path))
+    node.children?.forEach(child => visit(child, path))
+  }
+  nodes.forEach(node => visit(node, []))
+  return keys
+}
+
 /** Only expand the path to the folder that was created, preserving all other choices. */
 export function revealCreatedBranch(
   previous: readonly string[] | undefined,
@@ -63,4 +76,11 @@ export function itemBranchPath(
     { type: 'building', key: building },
     { type: 'item', key: String(id) },
   ]
+}
+
+export function updateBranchPaths(paths: readonly string[], oldKey: string, nextKey: string | null) {
+  return paths.flatMap(key => {
+    if (key !== oldKey && !key.startsWith(oldKey + '/')) return [key]
+    return nextKey ? [nextKey + key.slice(oldKey.length)] : []
+  })
 }

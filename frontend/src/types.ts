@@ -122,6 +122,9 @@ export type DuplicatePhotoRecord = {
   mtime_ns: number
 }
 export type DuplicateGroup = {
+  scope?: 'same' | 'cross' | 'mixed'
+  allowed_pairs?: [string, string][]
+  remaining_pairs?: number
   sha256: string
   count: number
   device_count: number
@@ -136,6 +139,10 @@ export type DuplicateReadiness = {
 }
 
 export type DuplicateGallery = {
+  indexed?: number
+  pending_groups?: number
+  offset?: number
+  last_scan_at?: number | null
   total: number
   total_photos: number
   total_devices: number
@@ -144,6 +151,7 @@ export type DuplicateGallery = {
   groups: DuplicateGroup[]
 }
 export type DuplicateJob = {
+  analysis_started_at?: number | null
   state: string
   phase: string
   full: boolean
@@ -187,6 +195,7 @@ export type RootRecord = {
 }
 
 export type TreeNode = {
+  issue_suggestion?: string
   type: 'category' | 'year' | 'period' | 'building' | 'item'
   key: string
   label: string
@@ -208,7 +217,10 @@ export type PhotoRecord = {
   cloud_placeholder: number
 }
 
+export type SlotRule = { label: string; enabled: boolean; slots: string[] }
+
 export type CategoryDefinition = {
+  slot_rules?: SlotRule[]
   code: string
   name: string
   slots: string[]
@@ -216,6 +228,8 @@ export type CategoryDefinition = {
 }
 
 export type ItemDetail = {
+  revision?: string
+  conditional_slots?: boolean
   id: number
   root_id: number
   category_id: number
@@ -361,6 +375,7 @@ export type ScanJobStatus = {
 }
 
 export type ItemFolderCreate = {
+  sync_issue?: boolean
   root_id: number
   category_code: string
   year: string

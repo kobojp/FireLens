@@ -10,8 +10,9 @@ from pathlib import Path
 from PIL import Image, ImageOps, UnidentifiedImageError
 
 from .config import get_offline_dir, get_thumbnail_dir
+from .duplicates import safe_photo_stat
 from .scanner import scan_root
-from .settings import custom_slots_for, thumbnail_quality
+from .settings import custom_slots_for, excluded_root_folders, thumbnail_quality
 from .storage import (
     MAX_UPLOAD_BYTES,
     UPLOAD_EXTENSIONS,
@@ -63,8 +64,8 @@ def _thumbnail_path(root_id: int, relative_path: str, mtime_ns: int) -> Path:
 def _photo_row(conn: sqlite3.Connection, photo_id: int) -> sqlite3.Row:
     row = conn.execute(
         """
-        SELECT p.id, p.relative_path, p.mtime_ns, p.cloud_placeholder, p.thumbnail_path,
-               i.root_id, r.path AS root_path
+        SELECT p.id, p.relative_path, p.mtime_ns, p.size_bytes, p.cloud_placeholder,
+               p.thumbnail_path, i.root_id, r.path AS root_path
         FROM photo AS p
         JOIN item AS i ON i.id=p.item_id
         JOIN root AS r ON r.id=i.root_id
@@ -74,6 +75,9 @@ def _photo_row(conn: sqlite3.Connection, photo_id: int) -> sqlite3.Row:
     ).fetchone()
     if row is None:
         raise CacheError("找不到指定照片")
+    relative = Path(row["relative_path"])
+    if relative.anchor or not relative.parts or ".." in relative.parts:
+        raise CacheError("照片路徑超出設定的照片根目錄")
     return row
 
 
@@ -125,12 +129,30 @@ def root_status(conn: sqlite3.Connection, root_id: int) -> dict[str, object]:
     }
 
 
+def _indexed_source(conn: sqlite3.Connection, row: sqlite3.Row) -> Path | None:
+    relative = row["relative_path"]
+    if row["cloud_placeholder"] or relative.split("/", 1)[0].casefold() in excluded_root_folders(
+        conn, row["root_id"]
+    ):
+        return None
+    checked = safe_photo_stat(Path(row["root_path"]).expanduser(), relative)
+    if not checked:
+        return None
+    source, info = checked
+    if info.st_size != row["size_bytes"] or info.st_mtime_ns != row["mtime_ns"]:
+        raise CacheUnavailable("照片已變更，請重新掃描後再查看")
+    return source
+
+
 def thumbnail_file(conn: sqlite3.Connection, photo_id: int, *, allow_generate: bool = True) -> Path:
     row = _photo_row(conn, photo_id)
     expected = _thumbnail_path(int(row["root_id"]), str(row["relative_path"]), int(row["mtime_ns"]))
     if expected.is_file():
-        with conn:
-            conn.execute("UPDATE photo SET thumbnail_path=? WHERE id=?", (str(expected), photo_id))
+        if row["thumbnail_path"] != str(expected):
+            with conn:
+                conn.execute(
+                    "UPDATE photo SET thumbnail_path=? WHERE id=?", (str(expected), photo_id)
+                )
         return expected
     old = row["thumbnail_path"]
     if old:
@@ -141,9 +163,8 @@ def thumbnail_file(conn: sqlite3.Connection, photo_id: int, *, allow_generate: b
         raise CacheUnavailable("此照片尚未建立縮圖快取")
     if row["cloud_placeholder"]:
         raise CacheUnavailable("照片仍是雲端未下載佔位檔，FireLens 不會強制下載")
-    root = Path(row["root_path"]).expanduser().resolve()
-    source = (root / row["relative_path"]).resolve()
-    if not source.is_relative_to(root) or not source.is_file() or source.is_symlink():
+    source = _indexed_source(conn, row)
+    if source is None:
         raise CacheUnavailable("照片來源目前離線，且沒有可用縮圖快取")
     temp = expected.with_name(f".{expected.name}.{uuid.uuid4().hex}.tmp")
     try:
@@ -196,13 +217,9 @@ def prime_thumbnail_cache(
 
 def content_file(conn: sqlite3.Connection, photo_id: int) -> tuple[Path, bool]:
     row = _photo_row(conn, photo_id)
-    if not row["cloud_placeholder"]:
-        root = Path(row["root_path"]).expanduser().resolve()
-        source = (root / row["relative_path"]).resolve()
-        if not source.is_relative_to(root):
-            raise CacheError("照片路徑超出設定的照片根目錄")
-        if source.is_file() and not source.is_symlink():
-            return source, False
+    source = _indexed_source(conn, row)
+    if source is not None:
+        return source, False
     return thumbnail_file(conn, photo_id, allow_generate=False), True
 
 
@@ -229,20 +246,23 @@ def queue_offline_import(
     _validate_offline_upload(source_name, data)
     item = conn.execute(
         """
-        SELECT i.root_id, i.relative_path, c.slots_json
+        SELECT i.root_id, i.relative_path, i.code,c.slots_json
         FROM item i JOIN category c ON c.id=i.category_id WHERE i.id=?
         """,
         (item_id,),
     ).fetchone()
     if item is None:
         raise CacheError("找不到指定項目")
-    import json
+    from .settings import required_for
 
     category_code = conn.execute(
         "SELECT c.code FROM item i JOIN category c ON c.id=i.category_id WHERE i.id=?",
         (item_id,),
     ).fetchone()["code"]
-    if slot not in (*json.loads(item["slots_json"]), *custom_slots_for(conn, category_code)):
+    if slot not in (
+        *required_for(conn, category_code, item["code"], item["slots_json"]),
+        *custom_slots_for(conn, category_code),
+    ):
         raise CacheError("指定槽位不屬於此類別")
     replace_relative_path: str | None = None
     expected_original_sha256: str | None = None

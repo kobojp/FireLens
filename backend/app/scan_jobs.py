@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import threading
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -27,10 +27,18 @@ class _ScanJob:
     summary: ScanSummary | None = None
     error: str | None = None
     cancel_requested: bool = False
+    finished: threading.Event = field(default_factory=threading.Event)
 
 
 _jobs: dict[int, _ScanJob] = {}
-_jobs_lock = threading.Lock()
+# Serialize registration across scan types, never the actual scan work.
+scan_start_lock = threading.RLock()
+
+
+def active_index(root_id: int) -> _ScanJob | None:
+    with scan_start_lock:
+        job = _jobs.get(root_id)
+        return job if job and job.state == "running" else None
 
 
 def _now() -> str:
@@ -60,7 +68,7 @@ def _payload(job: _ScanJob | None, root_id: int) -> dict[str, object]:
 
 
 def scan_job_status(root_id: int) -> dict[str, object]:
-    with _jobs_lock:
+    with scan_start_lock:
         return _payload(_jobs.get(root_id), root_id)
 
 
@@ -68,19 +76,21 @@ def _run_scan(job: _ScanJob) -> None:
     try:
         with database() as conn:
             summary = scan_root(conn, job.root_id, cancel_check=job.cancel_event.is_set)
-        with _jobs_lock:
+        with scan_start_lock:
             job.summary = summary
             job.state = "completed"
             job.finished_at = _now()
     except ScanCancelled:
-        with _jobs_lock:
+        with scan_start_lock:
             job.state = "cancelled"
             job.finished_at = _now()
     except Exception as exc:  # noqa: BLE001 - surfaced as a bounded background-job error
-        with _jobs_lock:
+        with scan_start_lock:
             job.state = "error"
             job.error = str(exc) or exc.__class__.__name__
             job.finished_at = _now()
+    finally:
+        job.finished.set()
 
 
 def start_scan_job(root_id: int) -> dict[str, object]:
@@ -92,7 +102,14 @@ def start_scan_job(root_id: int) -> dict[str, object]:
     if not root_path.is_dir():
         raise FileNotFoundError(f"根目錄不存在或無法讀取：{root_path}")
 
-    with _jobs_lock:
+    with scan_start_lock:
+        from .duplicates import job_status as duplicate_status
+        from .photo_quality import job_status as quality_status
+
+        if any(
+            status(root_id)["state"] == "running" for status in (duplicate_status, quality_status)
+        ):
+            raise ScanAlreadyRunning("重複照片或品質掃描進行中")
         current = _jobs.get(root_id)
         if current is not None and current.state == "running":
             raise ScanAlreadyRunning("掃描進行中")
@@ -115,7 +132,7 @@ def start_scan_job(root_id: int) -> dict[str, object]:
 
 
 def cancel_scan_job(root_id: int) -> dict[str, object]:
-    with _jobs_lock:
+    with scan_start_lock:
         job = _jobs.get(root_id)
         if job is None or job.state != "running":
             return _payload(job, root_id)

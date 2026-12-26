@@ -671,7 +671,8 @@ export function ReconcileView({ roots, defaultRootId, isActive = true, settings 
               <label>缺少照片
                 <select value={missingSlot} onChange={(event) => setMissingSlot(event.target.value)}>
                   <option value="">全部</option>
-                  {(categoryCode === 'extinguisher' ? ['編號', '藥劑', '完成'] : ['前', '中', '後'])
+                  {[...new Set([...(categoryCode === 'extinguisher' ? ['編號', '藥劑', '完成'] : ['前', '中', '後']),
+                    ...result.rows.flatMap(row => row.missing_slots)])]
                     .map((slot) => <option key={slot} value={slot}>缺{slot}</option>)}
                 </select>
               </label>

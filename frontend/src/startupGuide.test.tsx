@@ -4,7 +4,8 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import App from './App'
 import { api } from './api'
-import type { DuplicateReadiness } from './types'
+import { AppDialogHost } from './AppDialog'
+import type { DuplicateJob, DuplicateReadiness, TreeNode } from './types'
 
 const control = vi.hoisted(() => ({ automatic: false, connected: true, scan: 'idle', pending: 12, duplicate: 'idle', lastScan: null as string | null }))
 vi.mock('./api', () => ({ api: {
@@ -23,9 +24,10 @@ vi.mock('./api', () => ({ api: {
   startScan: vi.fn(async (id: number) => { control.scan = 'running'; return { root_id: id, state: 'running' } }),
   duplicateReadiness: vi.fn(async (id: number) => ({ root_id: id, total: 12, pending: control.pending,
     cloud_placeholder: 0, duplicate_scan_state: control.duplicate })),
-  duplicateScan: vi.fn(),
+  duplicateScan: vi.fn(), duplicateScanStatus: vi.fn(), duplicateCancel: vi.fn(),
 } }))
-vi.mock('./PhotoQualityView', () => ({ PhotoQualityView: (props: {
+vi.mock('./PhotoQualityView', () => ({ PhotoQualityView: () => <section>品質</section> }))
+vi.mock('./DuplicatePhotoView', () => ({ DuplicatePhotoView: (props: {
   guidedRootId: number; guideTicket: number; guideHasPendingPaste: boolean; onGuideFinish: () => void; onGuideCancel: () => void
 }) => <section aria-label="測試掃描工作頁" data-root={props.guidedRootId} data-ticket={props.guideTicket}
   data-paste={String(props.guideHasPendingPaste)}>
@@ -36,7 +38,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 let container: HTMLDivElement
 let root: ReturnType<typeof createRoot>
 const dialog = () => document.querySelector('[role="dialog"]')
-async function render() { await act(async () => root.render(<App />)) }
+async function render() { await act(async () => root.render(<><App /><AppDialogHost /></>)) }
 async function click(text: string) {
   const button = [...document.querySelectorAll('button')].find(node => node.textContent?.includes(text))!
   expect(button).toBeTruthy(); await act(async () => button.click())
@@ -55,18 +57,168 @@ afterEach(async () => {
   await act(async () => root.unmount()); vi.clearAllTimers(); vi.useRealTimers(); document.body.replaceChildren()
 })
 
-it('offers preparation before any paste, guides the correct root, and never starts duplicate scanning', async () => {
+function demoTree(): TreeNode[] {
+  return [{ type: 'category', key: 'box', label: '放置盒', children: ['2026年', '2027年'].map(year => ({
+    type: 'year', key: year, label: year, children: [
+      { type: 'period', key: '1月', label: '1月', children: [
+        { type: 'building', key: '中正樓', label: '中正樓', children: [
+          { type: 'item', key: year + '1', label: year + '設備', id: Number.parseInt(year) },
+        ] },
+      ] },
+    ],
+  })) }]
+}
+
+it('expands and collapses just the current tree, including temporary search results', async () => {
+  control.pending = 0
+  vi.mocked(api.tree).mockResolvedValueOnce(demoTree()).mockResolvedValueOnce(demoTree()).mockResolvedValueOnce(demoTree())
+  await render()
+  const open = () => container.querySelectorAll('.tree-branch[open]').length
+  expect(open()).toBe(1)
+  await click('全部展開')
+  expect(open()).toBe(7)
+  const first = container.querySelector<HTMLElement>('.year > summary')!
+  await act(async () => first.click())
+  expect(open()).toBe(6)
+  const search = container.querySelector<HTMLInputElement>('.tree-search')!
+  async function filter(text: string) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, text)
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  await filter('2027年')
+  expect(open()).toBe(4)
+  await click('全部收合')
+  expect(open()).toBe(0)
+  await click('全部展開')
+  expect(open()).toBe(4)
+  await filter('')
+  expect(open()).toBe(6)
+  expect(first.parentElement?.hasAttribute('open')).toBe(false)
+  await chooseRoot(2)
+  expect(open()).toBe(1)
+  await click('全部收合')
+  expect(open()).toBe(0)
+  await chooseRoot(1)
+  expect(open()).toBe(6)
+  expect(api.tree).toHaveBeenCalledTimes(3)
+  expect(api.startScan).not.toHaveBeenCalled()
+})
+
+it('starts with information hidden and retains the toggle across tabs without fetching the tree', async () => {
+  control.pending = 0
+  await render()
+  const handle = () => container.querySelector<HTMLButtonElement>('[aria-controls="browse-info"]')!
+  const info = () => container.querySelector<HTMLElement>('#browse-info')!
+  expect(handle().getAttribute('aria-expanded')).toBe('false')
+  expect(info().hidden).toBe(true)
+  const panel = container.querySelector('.photo-panel')!
+  await act(async () => handle().click())
+  expect(handle().getAttribute('aria-expanded')).toBe('true')
+  expect(info().hidden).toBe(false)
+  expect(container.querySelector('.photo-panel')).toBe(panel)
+  await click('照片品質檢查')
+  expect(handle()).toBeNull()
+  await click('照片瀏覽')
+  expect(info().hidden).toBe(false)
+  await act(async () => handle().click())
+  expect(info().hidden).toBe(true)
+  expect(api.tree).toHaveBeenCalledOnce()
+})
+
+const card = () => container.querySelector('.floating-scan')
+const job: DuplicateJob = { state: 'running', phase: 'indexing', full: false, total: 0, done: 0,
+  analyzed: 0, cached: 0, pending: 0, skipped: 0, error: '', started_at: 1 }
+async function tick(ms = 800) { await act(async () => vi.advanceTimersByTimeAsync(ms)) }
+
+it('stays on browse and starts once on demand, shows actual progress then refreshes and fades', async () => {
+  control.pending = 2
+  vi.mocked(api.duplicateScan).mockResolvedValueOnce({ ...job, phase: 'queued' })
+  vi.mocked(api.duplicateScanStatus).mockResolvedValueOnce(job)
+    .mockResolvedValueOnce({ ...job, phase: 'hashing', total: 12, done: 6, analysis_started_at: Date.now() / 1000 - 3 })
+    .mockResolvedValueOnce({ ...job, state: 'completed', total: 12, done: 12 })
   await render()
   expect(dialog()?.textContent).toContain('甲照片')
-  expect(dialog()?.textContent).toContain('12')
-  await click('前往重複掃描')
-  const page = document.querySelector('[aria-label="測試掃描工作頁"]')!
-  expect(page.getAttribute('data-root')).toBe('1')
-  expect(page.getAttribute('data-ticket')).toBe('1')
-  expect(page.getAttribute('data-paste')).toBe('false')
+  expect(dialog()?.querySelector('select')?.value).toBe('incremental')
   expect(api.duplicateScan).not.toHaveBeenCalled()
-  await click('掃描完成返回')
-  expect(container.querySelector('.success-banner')?.textContent).toContain('可以開始貼上照片')
+  const button = dialog()!.querySelector<HTMLButtonElement>('.primary-button')!
+  await act(async () => { button.click(); button.click() })
+  expect(api.duplicateScan).toHaveBeenCalledOnce()
+  expect(api.duplicateScan).toHaveBeenCalledWith(1, false)
+  expect(dialog()).toBeNull()
+  expect(container.querySelector('[aria-label="測試掃描工作頁"]')).toBeNull()
+  expect(card()?.textContent).toContain('排隊中')
+  expect(card()?.querySelector('progress')?.hasAttribute('value')).toBe(false)
+  await tick()
+  expect(card()?.textContent).toContain('正在讀取')
+  expect(card()?.textContent).not.toContain('剩餘')
+  await tick()
+  expect(card()?.textContent).toContain('50%')
+  expect(card()?.textContent).toContain('剩餘約')
+  const calls = vi.mocked(api.tree).mock.calls.length
+  await tick()
+  expect(card()?.textContent).toContain('掃描完成')
+  expect(api.tree).toHaveBeenCalledTimes(calls + 1)
+  await tick(5000)
+  expect(card()).toBeNull()
+})
+
+it('requires confirmation for a first full scan and keeps partial results visible', async () => {
+  vi.mocked(api.duplicateScan).mockResolvedValueOnce({ ...job, state: 'completed', skipped: 1, pending: 2 })
+  await render()
+  expect(dialog()?.querySelector('select')?.value).toBe('full')
+  await click('開始重複掃描')
+  expect(api.duplicateScan).not.toHaveBeenCalled()
+  await click('取消')
+  expect(api.duplicateScan).not.toHaveBeenCalled()
+  await click('開始重複掃描')
+  await click('確認執行')
+  expect(api.duplicateScan).toHaveBeenCalledWith(1, true)
+  await tick(5100)
+  expect(card()?.textContent).toContain('未檢查 1 張，待更新 2 張')
+})
+
+it('can override the suggested mode and shows start errors without navigation', async () => {
+  vi.mocked(api.duplicateScan).mockRejectedValueOnce(new Error('照片品質掃描正在進行中'))
+  await render()
+  const select = dialog()!.querySelector('select')!
+  await act(async () => { select.value = 'incremental'; select.dispatchEvent(new Event('change', { bubbles: true })) })
+  await click('開始重複掃描')
+  expect(api.duplicateScan).toHaveBeenCalledWith(1, false)
+  expect(card()?.textContent).toContain('照片品質掃描正在進行中')
+  expect(card()?.textContent).not.toContain('掃描完成')
+  await act(async () => card()!.querySelector('button')!.click())
+  expect(card()).toBeNull()
+})
+
+it('retries failed status reads and waits for actual cancellation', async () => {
+  control.pending = 3
+  vi.mocked(api.duplicateScan).mockResolvedValueOnce(job)
+  vi.mocked(api.duplicateCancel).mockResolvedValueOnce({ ...job, cancel: true })
+  vi.mocked(api.duplicateScanStatus).mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce({ ...job, state: 'cancelled' })
+  await render(); await click('開始重複掃描'); await tick()
+  expect(card()?.textContent).toContain('正在重試')
+  await click('取消掃描')
+  expect(api.duplicateCancel).toHaveBeenCalledWith(1)
+  expect(card()?.textContent).not.toContain('已取消掃描')
+  await tick(1600)
+  expect(card()?.textContent).toContain('已取消掃描')
+})
+
+it('does not show or refresh a different root on a late result', async () => {
+  control.pending = 4
+  vi.mocked(api.duplicateScan).mockResolvedValueOnce(job)
+  vi.mocked(api.duplicateScanStatus).mockResolvedValueOnce({ ...job, state: 'error', error: '來源無法讀取' })
+  await render(); await click('開始重複掃描'); await chooseRoot(2)
+  const calls = vi.mocked(api.tree).mock.calls.length
+  await tick()
+  expect(card()).toBeNull()
+  expect(api.tree).toHaveBeenCalledTimes(calls)
+  expect(dialog()?.textContent).toContain('乙照片')
+  await click('稍後再說'); await chooseRoot(1)
+  expect(card()?.textContent).toContain('來源無法讀取')
   expect(dialog()).toBeNull()
 })
 

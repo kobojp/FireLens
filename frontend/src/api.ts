@@ -82,6 +82,8 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>
 }
 
+export type DeleteConfirmation = { name: string; preview_revision: string; delete_contents: boolean }
+
 export const api = {
   settings: () => request<AppSettings>('/api/settings'),
   oauthClientSettings: () => request<OAuthClientSettings>('/api/google-oauth-settings'),
@@ -166,12 +168,12 @@ export const api = {
   }),
   updateCategorySlots: (
     code: string, slots: string[], confirmUnmapped: boolean,
-    slotOrder?: string[], customSlots?: string[],
+    slotOrder?: string[], customSlots?: string[], rules?: CategoryDefinition['slot_rules'],
   ) => request<CategoryDefinition>(
     `/api/categories/${encodeURIComponent(code)}/slots`, {
       method: 'PUT', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ slots, confirm_unmapped: confirmUnmapped,
-        slot_order: slotOrder, custom_slots: customSlots }),
+        slot_order: slotOrder, custom_slots: customSlots, slot_rules: rules }),
     },
   ),
   updateCategoryAliases: (code: string, aliases: Record<string, string>) => request<CategoryDefinition>(`/api/categories/${encodeURIComponent(code)}/aliases`, {
@@ -204,11 +206,26 @@ export const api = {
   ),
   photos: (itemId: number) => request<PhotoRecord[]>(`/api/items/${itemId}/photos`),
   item: (itemId: number) => request<ItemDetail>(`/api/items/${itemId}`),
-  deleteItem: (itemId: number) => request<{ status: string; deleted: boolean }>(`/api/items/${itemId}`, { method: 'DELETE' }),
-  renameItemFolder: (itemId: number, newName: string) => request<ItemFolderRenameResult>(`/api/items/${itemId}/rename`, {
+  treeFolder: (rootId: number, keys: string[], newName: string | null, revision?: string) =>
+    request<{source: string; target: string | null; label: string | null; devices: number; photos: number; files: number; revision?: string}>(
+      '/api/roots/' + rootId + '/tree/folder', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ keys, new_name: newName, revision }),
+      }),
+  previewDeleteItem: (itemId: number, revision: string) => request<{ revision: string; system_files: string[] }>(
+    '/api/items/' + itemId + '/delete-preview?revision=' + encodeURIComponent(revision), { cache: 'no-store' }),
+  deleteItem: (itemId: number, revision: string, confirmation: DeleteConfirmation) =>
+    request<{ status: string; deleted: boolean }>('/api/items/' + itemId + '?revision=' + encodeURIComponent(revision), {
+      method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(confirmation),
+    }),
+  confirmFolderIssue: (item: ItemDetail, previous: number | null) => request<ItemIssue>('/api/items/' + item.id + '/confirm-folder-issue', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ path: item.relative_path, previous_label_id: previous }),
+  }),
+  renameItemFolder: (itemId: number, newName: string, syncIssue = false, revision?: string) => request<ItemFolderRenameResult>(`/api/items/${itemId}/rename`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ new_name: newName }),
+    body: JSON.stringify({ new_name: newName, sync_issue: syncIssue, revision }),
   }),
   issueLabels: () => request<IssueLabel[]>('/api/issues/labels'),
   createIssueLabel: (name: string) => request<IssueLabel>('/api/issues/labels', {
@@ -248,11 +265,12 @@ export const api = {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   }),
-  importPhoto: (itemId: number, slot: string, file: File, replacePhotoId?: number, allowDuplicate = false) => {
+  importPhoto: (itemId: number, slot: string, file: File, replacePhotoId?: number, allowDuplicate = false, revision?: string) => {
     const form = new FormData()
     form.append('file', file)
     const queryParams = new URLSearchParams()
     if (replacePhotoId !== undefined) queryParams.set('replace_photo_id', String(replacePhotoId))
+    if (revision !== undefined) queryParams.set('revision', revision)
     if (allowDuplicate) queryParams.set('allow_duplicate', 'true')
     const query = queryParams.size ? `?${queryParams}` : ''
     return request<ImportPhotoResult>(`/api/items/${itemId}/slots/${encodeURIComponent(slot)}/photos${query}`, {
@@ -260,7 +278,10 @@ export const api = {
       body: form,
     })
   },
-  deletePhoto: (photoId: number) => request<ItemDetail>(`/api/photos/${photoId}`, { method: 'DELETE' }),
+  deletePhoto: (photoId: number, revision?: string) => request<ItemDetail>(
+    '/api/photos/' + photoId + (revision === undefined ? '' : '?revision=' + encodeURIComponent(revision)), { method: 'DELETE' }),
+  openItemFolder: (itemId: number, revision: string) => request<{ opened: boolean }>(
+    '/api/items/' + itemId + '/open-folder?revision=' + encodeURIComponent(revision), { method: 'POST' }),
   previewPhotoRename: (photoId: number, targetFilename: string, reason = '人工重新命名') => request<PhotoRenamePreview>(
     `/api/photos/${photoId}/rename/preview`, {
       method: 'POST',
@@ -438,10 +459,15 @@ export const api = {
     request<DuplicateJob>(`/api/duplicates/${rootId}/scan`),
   duplicateCancel: (rootId: number) =>
     request<DuplicateJob>(`/api/duplicates/${rootId}/scan/cancel`, { method: 'POST' }),
-  duplicateSaveExport: (rootId: number, format: 'csv' | 'xlsx', category: string, query: string) =>
+  reviewDuplicate: (rootId: number, sha256: string, paths: string[], allowed: boolean) =>
+    request<{ allowed: boolean }>('/api/duplicates/' + rootId + '/pair', {
+      method: 'PUT', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sha256, paths, allowed }),
+    }),
+  duplicateSaveExport: (rootId: number, format: 'csv' | 'xlsx', category: string, query: string, review = '') =>
     request<ExportSaveResult>(`/api/duplicates/${rootId}/export/save`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ format, category, query }),
+      body: JSON.stringify({ format, category, query, review }),
     }),
   qualityGallery: (rootId: number, params: URLSearchParams) =>
     request<QualityGallery>(`/api/quality/${rootId}?${params}`),

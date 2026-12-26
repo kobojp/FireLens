@@ -72,7 +72,8 @@ def test_unique_fullwidth_note_matches_csv_excel_and_reshoot(db_path, sample_sou
         assert row["device_no"] == "致-08-66"
         assert row["matched_by_note"] is True
         assert row["matched_folder_name"] == "致-08-66（壓力錶故障）"
-        assert row["missing_slots"] == ["藥劑", "完成"]
+        assert row["missing_slots"] == ["前", "中", "完成"]
+        assert row["found"][0]["unmapped_count"] == 1
         assert "實際資料夾：致-08-66（壓力錶故障）" in reshoot_text(result)
         csv_bytes, _, _ = export_reconciliation(result, "csv")
         csv_rows = list(csv.reader(io.StringIO(csv_bytes.decode("utf-8-sig"))))

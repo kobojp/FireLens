@@ -10,8 +10,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from .folder_catalog import managed_buildings
-from .settings import custom_slots_for, excluded_root_folders
+from .folder_catalog import catalog_parts, current_catalog, load_folder_catalog, register_building
+from .settings import conditional_slots, custom_slots_for, excluded_root_folders, folder_rules
 
 IMAGE_EXTENSIONS = {".jpg", ".jpeg", ".png", ".heic", ".heif"}
 CATEGORY_DIRS = {
@@ -109,7 +109,7 @@ def _slot_for(
         if required_slots is not None
         else DEFAULT_SLOTS.get(category_code, ("前", "中", "後"))
     )
-    mapped = {slot.casefold(): slot for slot in (*required, *custom_slots)}
+    mapped = {slot.casefold(): slot for slot in (*custom_slots, *required)}
     for source, target in (aliases or {}).items():
         if target in required:
             mapped[source.casefold()] = target
@@ -159,7 +159,7 @@ def _candidate_item_dirs(period_dir: Path, structural_dirs: set[Path] | None = N
             current_path / name for name in filenames if _is_image(current_path / name)
         ]
         is_leaf = current_path != period_dir and not dirnames
-        if current_path.resolve() in structural:
+        if not direct_images and current_path in structural:
             continue
         if direct_images or is_leaf:
             candidates.append(current_path)
@@ -213,6 +213,7 @@ def scan_root(
             discovered[candidate.name] = code
     counts: dict[str, int] = {code: 0 for code in discovered.values()}
     custom_by_category = {code: custom_slots_for(conn, code) for code in discovered.values()}
+    rules = folder_rules(conn)
     slot_by_category = {
         str(row["code"]): tuple(json.loads(str(row["slots_json"])))
         for row in conn.execute("SELECT code, slots_json FROM category")
@@ -222,6 +223,14 @@ def scan_root(
         for row in conn.execute("SELECT code, filename_aliases_json FROM category")
     }
 
+    catalog = load_folder_catalog(conn, root_id)
+    by_code = {code: name for name, code in discovered.items()}
+    structural_dirs = {
+        root_path / by_code[entry["category_code"]] / Path(*catalog_parts(entry))
+        for entries in catalog.values()
+        for entry in entries
+        if entry["category_code"] in by_code
+    }
     for category_name, category_code in discovered.items():
         _check_cancelled(cancel_check)
         if category_name.casefold() in excluded:
@@ -234,7 +243,7 @@ def scan_root(
         if category_code not in CATEGORY_DIRS.values():
             # Other root-level folders may have arbitrary nesting, unlike the
             # built-in year/month/building/device convention.
-            for item_dir in _candidate_item_dirs(category_dir):
+            for item_dir in _candidate_item_dirs(category_dir, structural_dirs):
                 _check_cancelled(cancel_check)
                 parts = item_dir.relative_to(category_dir).parts
                 if not parts:
@@ -260,6 +269,10 @@ def scan_root(
                     )
                 except OSError:
                     continue
+                required = (
+                    conditional_slots(rules, category_code, code_name)
+                    or slot_by_category[category_code]
+                )
                 item_rows[relative_item] = (
                     root_id,
                     category_id,
@@ -271,7 +284,7 @@ def scan_root(
                     _status_for(
                         category_code,
                         [path.name for path in image_paths],
-                        slot_by_category[category_code],
+                        required,
                         custom_by_category[category_code],
                         aliases_by_category[category_code],
                     ),
@@ -294,7 +307,7 @@ def scan_root(
                                 category_code,
                                 path.name,
                                 custom_by_category[category_code],
-                                slot_by_category[category_code],
+                                required,
                                 aliases_by_category[category_code],
                             ),
                             size_bytes,
@@ -318,16 +331,6 @@ def scan_root(
                 _check_cancelled(cancel_check)
                 if not _is_safe_directory(period_dir):
                     continue
-                structural_dirs = {
-                    (period_dir / Path(*building.split(" / "))).resolve()
-                    for building in managed_buildings(
-                        conn,
-                        root_id,
-                        category_code,
-                        year_dir.name,
-                        period_dir.name,
-                    )
-                }
                 for item_dir in _candidate_item_dirs(period_dir, structural_dirs):
                     _check_cancelled(cancel_check)
                     relative_item = item_dir.relative_to(root_path).as_posix()
@@ -342,6 +345,10 @@ def scan_root(
                         key=lambda path: path.name.casefold(),
                     )
                     filenames = [path.name for path in image_paths]
+                    required = (
+                        conditional_slots(rules, category_code, item_dir.name)
+                        or slot_by_category[category_code]
+                    )
                     item_rows[relative_item] = (
                         root_id,
                         category_id,
@@ -353,7 +360,7 @@ def scan_root(
                         _status_for(
                             category_code,
                             filenames,
-                            slot_by_category[category_code],
+                            required,
                             custom_by_category[category_code],
                             aliases_by_category[category_code],
                         ),
@@ -376,7 +383,7 @@ def scan_root(
                                     category_code,
                                     path.name,
                                     custom_by_category[category_code],
-                                    slot_by_category[category_code],
+                                    required,
                                     aliases_by_category[category_code],
                                 ),
                                 size_bytes,
@@ -402,7 +409,34 @@ def scan_root(
     added_items = updated_items = removed_items = 0
     added_photos = updated_photos = removed_photos = 0
 
+    # A previously known building can become a leaf when its last device disappears.
+    # Remember the parent so that future scans do not invent an empty device there.
+    buildings = {}
+    for relative, row in existing_items.items():
+        parent = Path(relative).parent
+        if (
+            row["building"] != "(未分棟)"
+            and len(parent.parts) >= 4
+            and parent.parts[0] in discovered
+            and parent.parts[1:3] == (row["year"], row["period"])
+            and " / ".join(parent.parts[3:]) == row["building"]
+        ):
+            buildings[parent.as_posix()] = row
     with conn:
+        for relative in buildings.keys() & item_rows.keys():
+            if photo_rows_by_relative[relative] or relative in existing_items:
+                continue
+            row = buildings[relative]
+            register_building(
+                conn,
+                root_id,
+                discovered[Path(relative).parts[0]],
+                row["year"],
+                row["period"],
+                row["building"],
+            )
+            counts[discovered[Path(relative).parts[0]]] -= 1
+            del item_rows[relative], photo_rows_by_relative[relative]
         for relative_item, row in existing_items.items():
             if relative_item in item_rows:
                 continue
@@ -544,6 +578,8 @@ def scan_root(
                 updated_items += 1
 
         _check_cancelled(cancel_check)
+        current_catalog(conn, root_id, root_path, save=True)
+        _check_cancelled(cancel_check)
         conn.execute(
             "UPDATE root SET last_scan_at = CURRENT_TIMESTAMP WHERE id = ?",
             (root_id,),
@@ -596,7 +632,9 @@ def refresh_item_index(
         "SELECT slots_json, filename_aliases_json FROM category WHERE code=?",
         (row["category_code"],),
     ).fetchone()
-    required = tuple(json.loads(str(category["slots_json"])))
+    required = conditional_slots(folder_rules(conn), row["category_code"], item_dir.name) or tuple(
+        json.loads(str(category["slots_json"]))
+    )
     aliases = json.loads(str(category["filename_aliases_json"]))
     known = known_sha256 or {}
     photo_rows = []

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
+import os
 import sqlite3
 import sys
 from contextlib import asynccontextmanager, suppress
@@ -12,7 +14,7 @@ from fastapi import FastAPI, File, HTTPException, Query, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StrictBool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from desktop.version import __version__
@@ -32,6 +34,8 @@ from .cache import (
 from .db import database, initialize_database
 from .duplicates import (
     DuplicateError,
+    comparison_folder,
+    review_pair,
 )
 from .duplicates import (
     cancel_scan as cancel_duplicate_scan,
@@ -56,6 +60,8 @@ from .issues import (
     IssueConflict,
     IssueError,
     create_label,
+    folder_issue_name,
+    folder_issue_options,
     issue_statistics,
     item_issue,
     list_labels,
@@ -117,10 +123,11 @@ from .scan_jobs import (
     ScanJobError,
     cancel_scan_job,
     scan_job_status,
+    scan_start_lock,
     start_scan_job,
 )
 from .security import DesktopSecurityMiddleware
-from .settings import custom_slots_for
+from .settings import conditional_slots, custom_slots_for, folder_rules, upgrade_folder_indices
 from .shared_issues import (
     SyncError,
     backup_preview,
@@ -175,6 +182,7 @@ from .storage import (
     reorder_photos,
 )
 from .tree import build_tree
+from .tree_folders import change_branch, check_device
 
 
 def _frontend_dist_dir() -> Path:
@@ -191,6 +199,7 @@ class RootCreate(BaseModel):
 
 
 class ItemFolderCreate(BaseModel):
+    sync_issue: bool = False
     root_id: int
     category_code: str = Field(min_length=1)
     year: str = Field(min_length=1)
@@ -199,7 +208,42 @@ class ItemFolderCreate(BaseModel):
     code: str = Field(min_length=1)
 
 
+class FolderIssueConfirm(BaseModel):
+    path: str
+    previous_label_id: int | None
+
+
+class TreeFolderChange(BaseModel):
+    keys: list[str] = Field(min_length=2, max_length=4)
+    new_name: str | None
+    revision: str | None = None
+
+
+def _check_folder_jobs(root_id: int):
+    if any(
+        status(root_id)["state"] == "running"
+        for status in (scan_job_status, quality_job_status, duplicate_job_status)
+    ):
+        raise HTTPException(409, "掃描中，請稍後再操作")
+
+
+def _device_target(conn, item_id, revision, *, deleting):
+    original = _item_detail(conn, item_id)
+    if revision is not None and original["revision"] != revision:
+        raise HTTPException(409, "設備或照片已變更，請重新選取")
+    _check_folder_jobs(original["root_id"])
+    return original, check_device(conn, original, deleting=deleting)
+
+
+class DeviceDeleteConfirmation(BaseModel):
+    name: str
+    preview_revision: str
+    delete_contents: StrictBool = False
+
+
 class ItemFolderRename(BaseModel):
+    revision: str | None = None
+    sync_issue: bool = False
     new_name: str = Field(min_length=1, max_length=120)
 
 
@@ -234,7 +278,14 @@ class DuplicateScanRequest(BaseModel):
     full: bool = False
 
 
+class DuplicatePairRequest(BaseModel):
+    sha256: str = Field(pattern="^[a-f0-9]{64}$")
+    paths: list[str] = Field(min_length=2, max_length=2)
+    allowed: bool
+
+
 class DuplicateExportRequest(BaseModel):
+    review: str = ""
     format: str = "xlsx"
     category: str = ""
     query: str = ""
@@ -372,6 +423,18 @@ class PhotoRenameRequest(BaseModel):
     reason: str = Field(default="人工重新命名", max_length=100)
 
 
+def _sync_folder_issue(conn, item_id, note):
+    label_id = None
+    if note:
+        label_id = folder_issue_options(conn).get(note)
+        if label_id is None:
+            label_id = int(create_label(conn, note)["id"])
+            sync_record_label(conn, label_id)
+    updated = set_item_issue(conn, item_id, label_id)
+    sync_record_item(conn, item_id, label_id)
+    return updated
+
+
 def _item_detail(conn: sqlite3.Connection, item_id: int) -> dict[str, object]:
     row = conn.execute(
         """
@@ -388,6 +451,15 @@ def _item_detail(conn: sqlite3.Connection, item_id: int) -> dict[str, object]:
     result = dict(row)
     result["slots"] = json.loads(result.pop("slots_json"))
     result["custom_slots"] = list(custom_slots_for(conn, str(result["category_code"])))
+    override = conditional_slots(folder_rules(conn), row["category_code"], row["code"])
+    result["conditional_slots"] = bool(override)
+    if override:
+        result["slots"] = list(override)
+        result["custom_slots"] = [
+            s
+            for s in result["custom_slots"]
+            if s.casefold() not in {x.casefold() for x in override}
+        ]
     result["filename_aliases"] = json.loads(result.pop("filename_aliases_json"))
     result["photos"] = [
         dict(photo)
@@ -400,7 +472,24 @@ def _item_detail(conn: sqlite3.Connection, item_id: int) -> dict[str, object]:
             (item_id,),
         )
     ]
+    # Keep nanosecond precision on the server when checking a comparison snapshot.
+    result["revision"] = hashlib.sha256(json.dumps(result, sort_keys=True).encode()).hexdigest()
     return result
+
+
+def _check_comparison(conn, item_id, revision, photo_id=None, *, opening=False) -> Path:
+    item = _item_detail(conn, item_id)
+    if not revision or revision != item["revision"]:
+        raise HTTPException(409, "設備或照片已變更，請重開比對視窗")
+    if not opening and any(
+        status(item["root_id"])["state"] == "running"
+        for status in (scan_job_status, quality_job_status, duplicate_job_status)
+    ):
+        raise HTTPException(409, "掃描中，請稍後再操作")
+    try:
+        return comparison_folder(conn, item, photo_id)
+    except DuplicateError as exc:
+        raise HTTPException(409, str(exc)) from exc
 
 
 def create_app() -> FastAPI:
@@ -412,6 +501,7 @@ def create_app() -> FastAPI:
         initialize_database()
         with database() as conn:
             seed_default_aliases(conn)
+            upgrade_folder_indices(conn)
 
         def auto_sync_once() -> None:
             with database() as sync_conn:
@@ -603,6 +693,7 @@ def create_app() -> FastAPI:
                     "code": row["code"],
                     "name": row["name"],
                     "slots": json.loads(row["slots_json"]),
+                    **({"slot_rules": folder_rules(conn)} if row["code"] == "extinguisher" else {}),
                     "filename_aliases": json.loads(row["filename_aliases_json"]),
                 }
                 for row in conn.execute(
@@ -637,13 +728,24 @@ def create_app() -> FastAPI:
                 raise HTTPException(status_code=404, detail="找不到指定的根目錄")
             return build_tree(conn, root_id)
 
+    @app.put("/api/duplicates/{root_id}/pair")
+    def set_duplicate_pair(root_id: int, payload: DuplicatePairRequest) -> dict:
+        with database() as conn:
+            try:
+                review_pair(conn, root_id, payload.sha256, payload.paths, payload.allowed)
+                return {"allowed": payload.allowed}
+            except DuplicateError as exc:
+                raise HTTPException(status_code=409, detail=str(exc)) from exc
+
     @app.get("/api/duplicates/{root_id}")
     def list_duplicate_photos(
         root_id: int,
         category: str = "",
         query: str = "",
+        review: str = "",
         offset: int = Query(default=0, ge=0),
         limit: int = Query(default=20, ge=1, le=100),
+        resume_sha: str = "",
     ) -> dict:
         with database() as conn:
             try:
@@ -652,8 +754,10 @@ def create_app() -> FastAPI:
                     root_id,
                     category=category,
                     query=query,
+                    review=review,
                     offset=offset,
                     limit=limit,
+                    resume_sha=resume_sha,
                 )
             except DuplicateError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -687,6 +791,7 @@ def create_app() -> FastAPI:
         fmt: str = "csv",
         category: str = "",
         query: str = "",
+        review: str = "",
     ) -> Response:
         if fmt not in ("csv", "xlsx"):
             raise HTTPException(status_code=400, detail="只允許 CSV／Excel 匯出")
@@ -697,6 +802,7 @@ def create_app() -> FastAPI:
                     root_id,
                     category=category,
                     query=query,
+                    review=review,
                     limit=1000000,
                     offset=0,
                 )
@@ -721,6 +827,7 @@ def create_app() -> FastAPI:
                     root_id,
                     category=payload.category,
                     query=payload.query,
+                    review=payload.review,
                     limit=1000000,
                     offset=0,
                 )
@@ -902,23 +1009,85 @@ def create_app() -> FastAPI:
         with database() as conn:
             return _item_detail(conn, item_id)
 
-    @app.delete("/api/items/{item_id}")
-    def remove_item(item_id: int) -> dict[str, object]:
+    @app.post("/api/items/{item_id}/open-folder")
+    def open_item_folder(item_id: int, revision: str) -> dict:
         with database() as conn:
+            folder = _check_comparison(conn, item_id, revision, opening=True)
             try:
-                return delete_item_folder(conn, item_id)
+                os.startfile(str(folder))
+            except (OSError, AttributeError) as exc:
+                raise HTTPException(409, "無法開啟設備資料夾") from exc
+        return {"opened": True}
+
+    @app.post("/api/roots/{root_id}/tree/folder")
+    def tree_folder(root_id: int, payload: TreeFolderChange) -> dict:
+        with scan_start_lock, database() as conn:
+            _check_folder_jobs(root_id)
+            try:
+                return change_branch(
+                    conn, root_id, payload.keys, payload.new_name, payload.revision
+                )
+            except SyncError as exc:
+                raise HTTPException(
+                    503, "資料夾更名已完成，但共享異常事件暫時未寫入：" + str(exc)
+                ) from exc
             except StorageError as exc:
-                raise HTTPException(status_code=400, detail=str(exc)) from exc
+                raise HTTPException(409, str(exc)) from exc
+            except OSError as exc:
+                raise HTTPException(409, "資料夾無法安全讀取，請檢查連線與權限") from exc
+
+    @app.get("/api/items/{item_id}/delete-preview")
+    def preview_remove_item(item_id: int, revision: str) -> dict:
+        with scan_start_lock, database() as conn:
+            try:
+                _, preview = _device_target(conn, item_id, revision, deleting=True)
+                return {"revision": preview["revision"], "system_files": preview["system_files"]}
+            except StorageError as exc:
+                raise HTTPException(409, detail=str(exc)) from exc
+            except OSError as exc:
+                raise HTTPException(409, "設備資料夾無法安全讀取，請檢查權限或重新掃描") from exc
+
+    @app.delete("/api/items/{item_id}")
+    def remove_item(
+        item_id: int, revision: str, payload: DeviceDeleteConfirmation | None = None
+    ) -> dict[str, object]:
+        with scan_start_lock, database() as conn:
+            try:
+                original, preview = _device_target(conn, item_id, revision, deleting=True)
+                if payload is None or payload.name != original["code"]:
+                    extra = "、".join(preview["system_files"])
+                    raise StorageConflict(
+                        (f"資料夾內有 {extra}。" if extra else "")
+                        + "請重新預覽並輸入正確的設備名稱"
+                    )
+                if preview["revision"] != payload.preview_revision:
+                    raise StorageConflict("資料夾內容已變更，請關閉後重新預覽")
+                if preview["files"] and not payload.delete_contents:
+                    raise StorageConflict("資料夾並非空白，請先勾選確認一併刪除列出的檔案")
+                return delete_item_folder(conn, item_id, preview["files"])
+            except StorageError as exc:
+                raise HTTPException(409, detail=str(exc)) from exc
+            except OSError as exc:
+                raise HTTPException(409, "設備資料夾無法安全讀取或刪除，請重新掃描") from exc
 
     @app.post("/api/items/{item_id}/rename")
     def rename_folder(item_id: int, payload: ItemFolderRename) -> dict[str, object]:
-        with database() as conn:
+        with scan_start_lock, database() as conn:
             try:
+                original, _ = _device_target(conn, item_id, payload.revision, deleting=False)
+                if payload.sync_issue:
+                    note = folder_issue_name(conn, original["category_code"], payload.new_name)
                 changed = rename_item_folder(conn, item_id, payload.new_name)
                 sync_record_renamed_item(
                     conn, item_id, str(changed["old_relative_path"]), str(changed["old_name"])
                 )
+                if payload.sync_issue:
+                    _sync_folder_issue(conn, item_id, note)
                 return changed
+            except OSError as exc:
+                raise HTTPException(409, "設備資料夾無法安全讀取，請重新掃描") from exc
+            except IssueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
             except SyncError as exc:
                 raise HTTPException(
                     status_code=503,
@@ -928,6 +1097,27 @@ def create_app() -> FastAPI:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             except StorageError as exc:
                 raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/items/{item_id}/confirm-folder-issue")
+    def confirm_folder_issue(item_id: int, payload: FolderIssueConfirm) -> dict:
+        with database() as conn:
+            try:
+                item = _item_detail(conn, item_id)
+                if (
+                    item["relative_path"] != payload.path
+                    or item_issue(conn, item_id)["label_id"] != payload.previous_label_id
+                ):
+                    raise HTTPException(status_code=409, detail="設備或異常已變更，請重新確認")
+                note = folder_issue_name(conn, item["category_code"], item["code"])
+                if not note:
+                    raise IssueError("找不到資料夾異常標籤")
+                return _sync_folder_issue(conn, item_id, note)
+            except IssueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except SyncError as exc:
+                raise HTTPException(
+                    status_code=503, detail="本機已變更，共享事件暫無法保存：" + str(exc)
+                ) from exc
 
     @app.get("/api/issues/labels")
     def issue_labels() -> list[dict[str, object]]:
@@ -1148,9 +1338,12 @@ def create_app() -> FastAPI:
         file: Annotated[UploadFile, File()],
         replace_photo_id: Annotated[int | None, Query()] = None,
         allow_duplicate: Annotated[bool, Query()] = False,
+        revision: str | None = None,
     ) -> dict[str, object]:
         data = await file.read()
         with database() as conn:
+            if revision is not None:
+                _check_comparison(conn, item_id, revision, replace_photo_id)
             root_row = conn.execute(
                 """
                 SELECT r.id, r.path FROM item i JOIN root r ON r.id=i.root_id WHERE i.id=?
@@ -1230,8 +1423,13 @@ def create_app() -> FastAPI:
         return FileResponse(path, media_type="image/jpeg")
 
     @app.delete("/api/photos/{photo_id}")
-    def remove_photo(photo_id: int) -> dict[str, object]:
+    def remove_photo(photo_id: int, revision: str | None = None) -> dict[str, object]:
         with database() as conn:
+            if revision is not None:
+                row = conn.execute("SELECT item_id FROM photo WHERE id=?", (photo_id,)).fetchone()
+                if not row:
+                    raise HTTPException(409, "照片已不存在，請重新整理")
+                _check_comparison(conn, row["item_id"], revision, photo_id)
             try:
                 item_id = delete_photo(conn, photo_id)
             except StorageError as exc:
@@ -1387,6 +1585,10 @@ def create_app() -> FastAPI:
     def add_item_folder(payload: ItemFolderCreate) -> dict[str, object]:
         with database() as conn:
             try:
+                if payload.sync_issue:
+                    note = folder_issue_name(conn, payload.category_code, payload.code)
+                    if not note:
+                        raise IssueError("請先指定異常")
                 item_id = create_item_folder(
                     conn,
                     payload.root_id,
@@ -1396,6 +1598,14 @@ def create_app() -> FastAPI:
                     payload.building,
                     payload.code,
                 )
+                if payload.sync_issue:
+                    _sync_folder_issue(conn, item_id, note)
+            except IssueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            except SyncError as exc:
+                raise HTTPException(
+                    status_code=503, detail="資料夾已建立，共享事件暫無法保存：" + str(exc)
+                ) from exc
             except StorageConflict as exc:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
             except StorageError as exc:

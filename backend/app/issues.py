@@ -194,3 +194,34 @@ def issue_statistics(conn: sqlite3.Connection, root_id: int | None = None) -> di
         "total": len(rows),
         "items": rows,
     }
+
+
+def folder_issue_options(conn):
+    from .settings import NOTE_ALIASES, folder_rules
+
+    options = {rule["label"]: None for rule in folder_rules(conn)}
+    labels = list_labels(conn)
+    for label in labels:
+        name = label["name"]
+        if not label["active"]:
+            continue
+        key = NOTE_ALIASES.get(name, name)
+        if not options.get(key) or key == name:
+            options[key] = label["id"]
+        options[name] = label["id"]
+    for label in labels:
+        if not label["active"]:
+            options.pop(label["name"], None)
+    for alias, key in NOTE_ALIASES.items():
+        if key in options:
+            options.setdefault(alias, options[key])
+    return options
+
+
+def folder_issue_name(conn, category, code):
+    from .settings import folder_note
+
+    name = folder_note(code)
+    if category != "extinguisher" or (name and name not in folder_issue_options(conn)):
+        raise IssueError("請選擇有效的滅火器異常分類，或取消同步")
+    return name

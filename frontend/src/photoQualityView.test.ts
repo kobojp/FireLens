@@ -15,7 +15,7 @@ describe('M18 photo quality page decisions', () => {
     expect(organizer).toBeGreaterThan(0)
     expect(quality).toBeGreaterThan(organizer)
     expect(settings).toBeGreaterThan(quality)
-    expect(app).toContain('view === \'quality\' ? (')
+    expect(app).toContain("view === 'quality' || view === 'duplicates' ? (")
     expect(app).toContain('<PhotoQualityView roots={roots}')
   })
 

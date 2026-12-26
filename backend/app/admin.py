@@ -141,6 +141,7 @@ def get_root_exclusions(root_id: int) -> dict[str, object]:
 
 
 class CategorySlotsUpdate(BaseModel):
+    slot_rules: list[dict] | None = None
     slots: list[str]
     confirm_unmapped: bool = False
     slot_order: list[str] | None = None
@@ -292,6 +293,7 @@ def category_slot_settings(
                 confirm_unmapped=payload.confirm_unmapped,
                 slot_order=payload.slot_order,
                 custom_slots=payload.custom_slots,
+                slot_rules=payload.slot_rules,
             )
         except SettingsError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc

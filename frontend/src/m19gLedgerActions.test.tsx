@@ -89,7 +89,10 @@ describe('M19-G manual ledger reconciliation and UI workflow', () => {
     expect(html).toContain('quality-action-excel')
     expect(duplicate).toContain('manualRefreshBusy.current')
     expect(duplicate).toContain('disabled={refreshing || rootId === null}')
-    expect(duplicate).toContain("job?.state === 'running' ? '掃描中…'")
+    expect(duplicate).toContain("starting || running || directActive ? '掃描中…'")
+    const direct = renderToStaticMarkup(<DuplicatePhotoPanel rootId={1} roots={[]} directPhase="starting"
+      onOpenItem={() => undefined} />)
+    expect(direct).toMatch(/<button[^>]*quality-action-scan[^>]*disabled[^>]*>掃描中…<\/button>/)
     expect(css).toContain('.quality-action-scan')
     expect(css).toContain('.quality-action:disabled')
   })

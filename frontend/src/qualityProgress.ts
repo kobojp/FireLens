@@ -1,6 +1,6 @@
 import type { QualityJob } from './types'
 
-export function qualityProgress(job: QualityJob, nowSeconds: number): {
+export function qualityProgress(job: Pick<QualityJob, 'state' | 'phase' | 'total' | 'done' | 'analysis_started_at'>, nowSeconds: number): {
   percent: number | null; remaining: string; phase: string
 } {
   const running = job.state === 'running'

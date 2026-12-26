@@ -16,7 +16,7 @@ import {
 import type {
   AppInfo,
   AppSettings,
-  CategoryDefinition,
+  CategoryDefinition, SlotRule,
   RootRecord,
   UpdatePreparationStatus,
   UpdateStatus,
@@ -51,6 +51,7 @@ export function SettingsView({
   const [draft, setDraft] = useState<AppSettings | null>(settings)
   const [rootDrafts, setRootDrafts] = useState<Record<number, { label: string; is_cloud_stream: boolean }>>({})
   const [aliasDrafts, setAliasDrafts] = useState<Record<string, Record<string, string>>>({})
+  const [ruleDraft, setRuleDraft] = useState<SlotRule[] | null>(null)
   const [slotDrafts, setSlotDrafts] = useState<Record<string, string[]>>({})
   const [orderDrafts, setOrderDrafts] = useState<Record<string, string[]>>({})
   const [customDrafts, setCustomDrafts] = useState<Record<string, string[]>>({})
@@ -125,6 +126,7 @@ export function SettingsView({
     const category = categories.find(entry => entry.code === code)
     if (!category) return
     dirtyCategoryCodes.current.delete(code)
+    if (code === "extinguisher") setRuleDraft(null)
     setSlotDrafts(previous => ({ ...previous, [code]: [...category.slots] }))
     setOrderDrafts(previous => ({ ...previous,
       [code]: [...(settings?.slot_order[code] ?? category.slots)],
@@ -207,6 +209,8 @@ export function SettingsView({
     if (issue) { setError(`${category.name}：${issue}`); return }
     const removed = category.slots.filter(slot => !slots.includes(slot))
     const removedOptional = (settings?.custom_slots?.[code] ?? []).filter(slot => !optional.includes(slot))
+    const rulesChanged = code === 'extinguisher' && ruleDraft !== null && JSON.stringify(ruleDraft) !== JSON.stringify(category.slot_rules)
+    if (rulesChanged && !await confirmAction('套用新條件會重新判定所有滅火器資料夾的槽位，部分舊照片可能變成未對應。原圖及檔名保持不變。', '確認變更條件槽位')) return
     if ((removed.length > 0 || removedOptional.length > 0) && !(await confirmAction(
       `確定改名或移除「${category.name}」的槽位嗎？\n基本槽位：${removed.join('、') || '無'}\n選填槽位：${removedOptional.join('、') || '無'}\n\n可能使既有照片變成「未對應照片」。原圖與檔名不會被修改或刪除。`,
       '確認變更照片槽位',
@@ -214,10 +218,12 @@ export function SettingsView({
     setBusy(true); setError(''); setMessage('')
     try {
       await api.updateCategorySlots(
-        code, slots, removed.length > 0 || removedOptional.length > 0, displayOrder, optional,
+        code, slots, rulesChanged || removed.length > 0 || removedOptional.length > 0, displayOrder, optional,
+        rulesChanged ? ruleDraft : undefined,
       )
       dirtyCategoryCodes.current.delete(code)
       await onCategoriesChanged()
+      if (rulesChanged) setRuleDraft(null)
       onSettingsChanged(await api.settings())
       setMessage(`${category.name} 的基本槽位、顯示順序與自訂槽位已一次儲存。原始照片未變更。`)
     } catch (err) {
@@ -460,7 +466,11 @@ export function SettingsView({
             const order = orderDrafts[category.code] ?? originalOrder
             const optional = customDrafts[category.code] ?? settings?.custom_slots?.[category.code] ?? []
             const originalOptional = settings?.custom_slots?.[category.code] ?? []
-            const unsaved = JSON.stringify(required) !== JSON.stringify(category.slots)
+            const rules = category.code === 'extinguisher' ? ruleDraft ?? category.slot_rules ?? [] : []
+            const updateRule = (index: number, data: Partial<SlotRule>) =>
+              setRuleDraft(rules.map((r, i) => i === index ? { ...r, ...data } : r))
+            const unsaved = (category.code === 'extinguisher' && JSON.stringify(rules) !== JSON.stringify(category.slot_rules ?? []))
+              || JSON.stringify(required) !== JSON.stringify(category.slots)
               || JSON.stringify(order) !== JSON.stringify(originalOrder)
               || JSON.stringify(optional) !== JSON.stringify(originalOptional)
             const reservedAliases = Object.keys(category.filename_aliases)
@@ -499,6 +509,21 @@ export function SettingsView({
                 <p className="slot-order-preview">
                   照片牆順序：{[...order, ...optional].join(' → ') || '尚未設定'}
                 </p>
+                {category.code === 'extinguisher' && <details className="folder-rules">
+                  <summary>條件式照片槽位（啟用 {rules.filter(r => r.enabled).length} 項）</summary>
+                  <p>依資料夾名稱尾端的括號判斷。只替換基本槽位，選填照片仍可使用。修改後請儲存下方設定。</p>
+                  {rules.map((rule, index) => <fieldset key={index} disabled={busy}>
+                    <label><input type="checkbox" checked={rule.enabled}
+                      onChange={e => updateRule(index, { enabled: e.target.checked })} />啟用</label>
+                    <input aria-label={'異常條件 ' + (index + 1)} placeholder="輸入異常名稱" value={rule.label}
+                      onChange={e => updateRule(index, { label: e.target.value })} />
+                    <button type="button" onClick={() => setRuleDraft(rules.filter((_, i) => i !== index))}>移除條件</button>
+                    <SlotChipEditor title={(rule.label || '新條件') + ' 必要照片'} slots={rule.slots} disabled={busy}
+                      onChange={slots => updateRule(index, { slots })} />
+                  </fieldset>)}
+                  <button type="button" disabled={busy} onClick={() => setRuleDraft([...rules,
+                    { label: '', enabled: true, slots: ['前', '中', '完成'] }])}>＋ 新增條件規則</button>
+                </details>}
                 <div className="slot-layout-actions">
                   <button type="button" className="secondary-button" disabled={busy || !unsaved}
                     onClick={() => resetCategoryLayout(category.code)}>還原這個類別</button>

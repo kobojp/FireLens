@@ -6,6 +6,7 @@ import io
 import json
 import os
 import sqlite3
+import stat
 import time
 import uuid
 from contextlib import suppress
@@ -17,8 +18,14 @@ from pillow_heif import register_heif_opener
 
 from .duplicates import DuplicateIndexRequired, index_imported_photo, preflight
 from .folder_catalog import register_building, register_period
-from .scanner import CATEGORY_DIRS, refresh_item_index, scan_root
-from .settings import custom_slots_for, excluded_root_folders
+from .scanner import (
+    CATEGORY_DIRS,
+    IMAGE_EXTENSIONS,
+    _is_cloud_placeholder_stat,
+    refresh_item_index,
+    scan_root,
+)
+from .settings import custom_slots_for, excluded_root_folders, required_for
 
 register_heif_opener()
 
@@ -101,7 +108,7 @@ def _item_context(conn: sqlite3.Connection, item_id: int) -> ItemContext:
         root_path=root_path,
         item_dir=item_dir,
         category_code=row["category_code"],
-        slots=tuple(json.loads(row["slots_json"])),
+        slots=required_for(conn, row["category_code"], item_dir.name, row["slots_json"]),
     )
 
 
@@ -732,6 +739,9 @@ def create_item_folder(
         raise StorageConflict("此編號資料夾已存在")
 
     target.mkdir(parents=True, exist_ok=False)
+    register_building(
+        conn, root_id, category_code, clean_year, clean_period, " / ".join(building_parts)
+    )
     target_relative = target.relative_to(root_path).as_posix()
     _audit(
         conn,
@@ -751,18 +761,34 @@ def create_item_folder(
     return int(row["id"])
 
 
-def delete_item_folder(conn: sqlite3.Connection, item_id: int) -> dict[str, object]:
-    import shutil
-
+def delete_item_folder(
+    conn: sqlite3.Connection, item_id: int, files: list[dict]
+) -> dict[str, object]:
     context = _item_context(conn, item_id)
-
-    if context.item_dir.exists():
-        if not context.item_dir.is_dir() or context.item_dir.is_symlink():
-            raise StorageError("無法安全刪除：目標不是一般資料夾")
-        try:
-            shutil.rmtree(context.item_dir)
-        except OSError as exc:
-            raise StorageError(f"刪除資料夾失敗: {exc}") from exc
+    # Only unlink the exact server-side preview, never recurse or clear a directory.
+    try:
+        if {p.name for p in context.item_dir.iterdir()} != {f["filename"] for f in files}:
+            raise StorageConflict("檔案清單已變更，請重新預覽")
+        for entry in files:
+            path = context.item_dir / entry["filename"]
+            info = path.lstat()
+            if (
+                path.parent != context.item_dir
+                or (
+                    path.name.lower() != "desktop.ini"
+                    and path.suffix.lower() not in IMAGE_EXTENSIONS
+                )
+                or not stat.S_ISREG(info.st_mode)
+                or _is_cloud_placeholder_stat(info)
+                or getattr(info, "st_file_attributes", 0) & 0x400
+                or (info.st_size, info.st_mtime_ns, info.st_ino)
+                != (entry["size_bytes"], entry["mtime_ns"], entry["inode"])
+            ):
+                raise StorageConflict("檔案已變更，請重新掃描並確認資料夾內容")
+            path.unlink()
+        context.item_dir.rmdir()
+    except OSError as exc:
+        raise StorageError("未能完整刪除，請重新掃描並確認資料夾內容") from exc
 
     relative_path = context.item_dir.relative_to(context.root_path).as_posix()
     _audit(
@@ -771,7 +797,11 @@ def delete_item_folder(conn: sqlite3.Connection, item_id: int) -> dict[str, obje
         None,
         relative_path,
         None,
-        {"item_id": item_id, "category_code": context.category_code},
+        {
+            "item_id": item_id,
+            "category_code": context.category_code,
+            "deleted_files": [f["filename"] for f in files],
+        },
     )
 
     scan_root(conn, context.root_id)

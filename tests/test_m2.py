@@ -324,9 +324,10 @@ def test_preview_blocks_relative_path_escape(
         finally:
             conn.close()
 
-        response = client.get(f"/api/photos/{photo_id}/content")
-        assert response.status_code == 400
-        assert "超出" in response.json()["detail"]
+        for endpoint in ("content", "thumbnail"):
+            response = client.get(f"/api/photos/{photo_id}/{endpoint}")
+            assert response.status_code == 400
+            assert "超出" in response.json()["detail"]
     finally:
         client.__exit__(None, None, None)
 

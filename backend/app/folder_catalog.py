@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from pathlib import Path
 
 
 def _catalog_key(conn: sqlite3.Connection, root_id: int) -> str:
@@ -53,6 +54,18 @@ def load_folder_catalog(conn: sqlite3.Connection, root_id: int) -> dict[str, lis
                 clean[key] = value.strip()
             if valid:
                 result[kind].append(clean)
+    # Older building registrations implicitly created their year and period.
+    # Keep these ancestors independently when the last child is removed.
+    for parent, children, fields in (
+        ("periods", "buildings", ("category_code", "year", "period")),
+        ("years", "periods", ("category_code", "year")),
+    ):
+        seen = {tuple(row[key] for key in fields) for row in result[parent]}
+        for row in result[children]:
+            key = tuple(row[field] for field in fields)
+            if key not in seen:
+                seen.add(key)
+                result[parent].append({field: row[field] for field in fields})
     return result
 
 
@@ -117,16 +130,52 @@ def register_building(
     _save_folder_catalog(conn, root_id, catalog)
 
 
-def managed_buildings(
-    conn: sqlite3.Connection,
-    root_id: int,
-    category_code: str,
-    year: str,
-    period: str,
-) -> set[str]:
+def catalog_parts(entry: dict[str, str]) -> tuple[str, ...]:
+    parts = [entry["year"]]
+    if "period" in entry:
+        parts.append(entry["period"])
+    if "building" in entry:
+        parts.extend(entry["building"].split(" / "))
+    return tuple(parts)
+
+
+def current_catalog(conn: sqlite3.Connection, root_id: int, root: Path, *, save=False):
+    """Only drop confirmed missing paths. Never infer removal from an offline drive."""
+    from .scanner import _is_safe_directory
+    from .settings import excluded_root_folders
+
     catalog = load_folder_catalog(conn, root_id)
-    return {
-        row["building"]
-        for row in catalog["buildings"]
-        if row["category_code"] == category_code and row["year"] == year and row["period"] == period
-    }
+    if not _is_safe_directory(root):
+        return catalog
+    excluded = excluded_root_folders(conn, root_id)
+    names = dict(conn.execute("SELECT code,name FROM category"))
+    checked: dict[Path, bool | None] = {}
+
+    def missing(entry):
+        name = names.get(entry["category_code"])
+        if not name or name.casefold() in excluded:
+            return False
+        path = root
+        for part in (name, *catalog_parts(entry)):
+            if part.startswith(".") or Path(part).name != part or ":" in part:
+                return False
+            path /= part
+            if path not in checked:
+                try:
+                    path.lstat()
+                    checked[path] = True if _is_safe_directory(path) else None
+                except FileNotFoundError:
+                    checked[path] = False
+                except OSError:
+                    checked[path] = None
+            if checked[path] is not True:
+                return checked[path] is False
+        return False
+
+    valid = {kind: [row for row in rows if not missing(row)] for kind, rows in catalog.items()}
+    if valid != catalog:
+        if not _is_safe_directory(root):
+            return catalog
+        if save:
+            _save_folder_catalog(conn, root_id, valid)
+    return valid

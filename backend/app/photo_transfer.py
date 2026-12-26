@@ -31,17 +31,17 @@ def preview_slot_transfer(
     if source["cloud_placeholder"]:
         raise OrganizerConflict("來源照片尚未下載，請先讓 Google Drive 檔案可離線使用")
     item = conn.execute(
-        """SELECT c.slots_json, c.code AS category_code
+        """SELECT i.code,c.slots_json, c.code AS category_code
            FROM item i JOIN category c ON c.id=i.category_id WHERE i.id=?""",
         (source["item_id"],),
     ).fetchone()
     if item is None:
         raise OrganizerError("找不到設備")
-    import json
+    from .settings import required_for
 
-    allowed = set(json.loads(item["slots_json"])) | set(
-        custom_slots_for(conn, item["category_code"])
-    )
+    allowed = set(
+        required_for(conn, item["category_code"], item["code"], item["slots_json"])
+    ) | set(custom_slots_for(conn, item["category_code"]))
     if target_slot not in allowed:
         raise OrganizerError("目的照片槽位不屬於此設備類別")
     if target_slot == source["slot"]:

@@ -144,6 +144,7 @@ def test_api_scan_and_csv_xlsx_complete_and_cloud_safe(tmp_path, monkeypatch):
         initial = client.get(f"/api/duplicates/{root_id}")
         assert initial.status_code == 200
         assert initial.json()["pending"] >= 3
+        assert initial.json()["last_scan_at"] is None
         response = client.post(f"/api/duplicates/{root_id}/scan", json={"full": False})
         assert response.status_code == 202, response.text
         outcome = None
@@ -157,6 +158,7 @@ def test_api_scan_and_csv_xlsx_complete_and_cloud_safe(tmp_path, monkeypatch):
         groups = client.get(f"/api/duplicates/{root_id}").json()
         assert groups["total"] == 1
         assert groups["groups"][0]["device_count"] == 3
+        assert outcome["started_at"] <= groups["last_scan_at"] <= time.time()
         for fmt in ("csv", "xlsx"):
             result = client.get(f"/api/duplicates/{root_id}/export", params={"fmt": fmt})
             assert result.status_code == 200

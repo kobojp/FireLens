@@ -1,22 +1,25 @@
 import { InspectorImageViewer } from './InspectorImageViewer'
 import { photosInDisplayOrder } from './slots'
-import { ModalBackdrop } from './AppDialog'
-import { AppConfirmDialog } from './AppConfirmDialog'
+import { FolderIssue, folderIssue, suggestions } from './FolderIssue'
+import { confirmDialog, ModalBackdrop } from './AppDialog'
+import { FloatingScan, StartupScanPrompt, type DirectScan } from './StartupDuplicateScan'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import { api, ApiError } from './api'
+import { api, ApiError, type DeleteConfirmation } from './api'
 import { initialNewItemPanelOpen, newItemPanelButtonText } from './newItemPanel'
 import { displaySlotsForItem, photosForSlot, slotAllowsAdditional, unmappedPhotos } from './slots'
 import { fromPaste, hasDesktopClipboardBridge, readDesktopClipboardImage } from './clipboardImage'
 import { chooseDesktopRootFolder, hasDesktopFolderPicker } from './rootFolderPicker'
 import { scanSummaryText, shouldAutoScan } from './scanPolicy'
 import {
-  branchPathKey, countByStatus, countItems, itemBranchPath,
-  revealCreatedBranch, toggleTreeBranch,
+  allBranchKeys, branchPathKey, countByStatus, countItems, itemBranchPath,
+  revealCreatedBranch, toggleTreeBranch, updateBranchPaths,
 } from './tree'
 import { TreeView } from './TreeView'
-import type { TreeCreatePath } from './TreeView'
+import type { TreeCreatePath, FolderAction } from './TreeView'
 import { ReconcileView } from './ReconcileView'
 import { OrganizerView } from './OrganizerView'
+import { DeviceDeleteDialog } from './DeviceDeleteDialog'
+import { DuplicatePhotoView } from './DuplicatePhotoView'
 import { PhotoQualityView } from './PhotoQualityView'
 import { RetainedView, initialVisitedTabs, withVisitedTab } from './RetainedView'
 import { SettingsView } from './SettingsView'
@@ -83,7 +86,7 @@ function PhotoTile({
   canDrag?: boolean
 }) {
   return (
-    <article className="photo-tile" draggable={canDrag}
+    <article className="photo-tile" data-photo-id={photo.id} draggable={canDrag}
       onDragStart={(event) => {
         if (!canDrag) { event.preventDefault(); return }
         event.dataTransfer.setData(INTERNAL_PHOTO_DRAG_TYPE, String(photo.id))
@@ -299,6 +302,8 @@ export default function App() {
     return () => document.removeEventListener('pywebviewready', check)
   }, [])
   const [showNewItem, setShowNewItem] = useState(initialNewItemPanelOpen(undefined))
+  const [branchRename, setBranchRename] = useState<TreeCreatePath | null>(null)
+  const [branchName, setBranchName] = useState('')
   const [treeCreatePath, setTreeCreatePath] = useState<TreeCreatePath | null>(null)
   const [treeCreateName, setTreeCreateName] = useState('')
   // Each photo root has independent, persistent expanded/collapsed branches.
@@ -321,9 +326,13 @@ export default function App() {
   const [showPasteHelp, setShowPasteHelp] = useState(false)
   const [pendingPaste, setPendingPaste] = useState<{ rootId: number, itemId: number, slot: string, file: File, previewUrl: string } | null>(null)
   const [duplicateUpload, setDuplicateUpload] = useState<{
-    rootId: number; itemId: number; slot: string; file: File
+    rootId: number; itemId: number; slot: string; file: File; originPath: string
     replacePhotoId?: number; reason: string; matches: DuplicatePhotoRecord[]
   } | null>(null)
+  const [inspecting, setInspecting] = useState<DuplicatePhotoRecord | null>(null)
+  const [matchPreview, setMatchPreview] = useState<number | null>(null)
+  const [matchError, setMatchError] = useState('')
+  const navigation = useRef(0)
   const [indexRequired, setIndexRequired] = useState<{
     rootId: number; itemId: number; slot: string; file: File
     replacePhotoId?: number; message: string
@@ -331,7 +340,7 @@ export default function App() {
   const [indexGuideDialog, setIndexGuideDialog] = useState(false)
   const [scanGuideTicket, setScanGuideTicket] = useState<number | null>(null)
   const [startupReadiness, setStartupReadiness] = useState<DuplicateReadiness | null>(null)
-  const [startupGuideRootId, setStartupGuideRootId] = useState<number | null>(null)
+  const [directScans, setDirectScans] = useState<Record<number, DirectScan>>({})
   const readinessRequest = useRef(0)
   const readinessPrompted = useRef(new Set<number>())
   useEffect(() => () => { readinessRequest.current += 1 }, [])
@@ -355,12 +364,18 @@ export default function App() {
     logId: number; itemId: number; rootId: number; source: string; target: string
   } | null>(null)
   const [folderToDelete, setFolderToDelete] = useState<ItemDetail | null>(null)
-  const [folderDeleteInput, setFolderDeleteInput] = useState('')
   const [folderRename, setFolderRename] = useState<ItemDetail | null>(null)
   const [newFolderName, setNewFolderName] = useState('')
   const [issueLabels, setIssueLabels] = useState<IssueLabel[]>([])
+  const [syncNew, setSyncNew] = useState(true)
+  const [syncDialog, setSyncDialog] = useState(true)
+  const extinguisher = categories.find(c => c.code === 'extinguisher')
+  const suggested = useMemo(() => suggestions(nodes), [nodes])
+  const currentSuggestion = suggested.find(n => n.id === item?.id)?.issue_suggestion
+  const selectedNote = (name: string) => folderIssue(name, extinguisher, issueLabels).selected
+  const [issueRevision, setIssueRevision] = useState(0)
   const [issueSelection, setIssueSelection] = useState<number | null>(null)
-  const [view, setView] = useState<'browse' | 'reconcile' | 'statistics' | 'organizer' | 'quality' | 'settings' | 'publicSheets'>('browse')
+  const [view, setView] = useState<'browse' | 'reconcile' | 'statistics' | 'organizer' | 'quality' | 'duplicates' | 'settings' | 'publicSheets'>('browse')
   const [visitedTabs, setVisitedTabs] = useState(initialVisitedTabs)
   useEffect(() => {
     setVisitedTabs((previous) => withVisitedTab(previous, view))
@@ -381,6 +396,8 @@ export default function App() {
   const [appInfo, setAppInfo] = useState<AppInfo | null>(null)
   const [scanJob, setScanJob] = useState<ScanJobStatus | null>(null)
   const [treeQuery, setTreeQuery] = useState('')
+  const [searchPaths, setSearchPaths] = useState<string[] | null>(null)
+  const [infoOpen, setInfoOpen] = useState(false)
   const activeRootRef = useRef<number | null>(null)
   const treeRefreshSeq = useRef(0)
   const cacheRefreshSeq = useRef(0)
@@ -394,6 +411,11 @@ export default function App() {
   const statusCounts = useMemo(() => countByStatus(nodes), [nodes])
   const extras = item ? unmappedPhotos(item) : []
   const filteredNodes = useMemo(() => filterTree(nodes, deferredTreeQuery), [nodes, deferredTreeQuery])
+  const searching = Boolean(deferredTreeQuery.trim())
+  const branchKeys = useMemo(() => allBranchKeys(filteredNodes), [filteredNodes])
+  const expandedPaths = searching ? searchPaths ?? branchKeys
+    : rootId === null ? undefined : expandedByRoot[rootId]
+  useEffect(() => { setSearchPaths(null) }, [rootId, deferredTreeQuery])
   const newItemOptions = useMemo(() => quickCreateOptions(nodes, newItem), [
     nodes,
     newItem.category_code,
@@ -421,12 +443,14 @@ export default function App() {
     return displaySlotsForItem(item, appSettings?.slot_order[item.category_code])
   }, [item, appSettings])
   useEffect(() => { setPreview(null) }, [rootId, item])
-  const scanRunning = rootId !== null && scanJob?.root_id === rootId && scanJob.state === 'running'
+  const indexing = rootId !== null && scanJob?.root_id === rootId && scanJob.state === 'running'
+  const directScan = rootId === null ? undefined : directScans[rootId]
+  const scanRunning = indexing || (directScan !== undefined && directScan.phase !== 'done')
   const showStartupReadiness = startupReadiness?.root_id === rootId && view === 'browse'
     && rootStatusInfo?.connected === true && !busy && !scanRunning && scanGuideTicket === null
     && scanJob?.state !== 'cancelled' && scanJob?.state !== 'error'
     && !preview && !pasteSlot && !showPasteHelp && !pendingPaste && !duplicateUpload && !indexRequired
-    && !photoToDelete && !renameDialog && !slotTransfer && !folderToDelete && !folderRename && !treeCreatePath
+    && !photoToDelete && !renameDialog && !slotTransfer && !folderToDelete && !folderRename && !branchRename && !treeCreatePath
   useEffect(() => {
     if (showStartupReadiness && rootId !== null) readinessPrompted.current.add(rootId)
   }, [showStartupReadiness, rootId])
@@ -461,6 +485,8 @@ export default function App() {
     try {
       const next = await api.setItemIssue(item.id, value ? Number(value) : null)
       setIssueSelection(next.label_id)
+      setIssueRevision(n => n + 1)
+      await refreshTree(item.root_id)
     } catch (err) {
       setError(err instanceof Error ? err.message : '儲存異常標記失敗')
     } finally {
@@ -468,17 +494,108 @@ export default function App() {
     }
   }
 
-  async function confirmFolderRename() {
-    if (!folderRename || rootId === null || scanRunning) return
+  async function acceptSuggestion() {
+    if (!item || !currentSuggestion || busy) return
+    const previous = issueLabels.find(l => l.id === issueSelection)?.name ?? '無異常'
+    if (!await confirmDialog(item.relative_path + '：將設備異常從「' + previous + '」改為「' + currentSuggestion + '」？僅更新統計，不更名。')) return
+    setBusy(true)
+    try {
+      const next = await api.confirmFolderIssue(item, issueSelection)
+      if (selectedItemIdRef.current === item.id) setIssueSelection(next.label_id)
+      setIssueRevision(n => n + 1)
+      await Promise.all([refreshIssueLabels(), refreshTree(item.root_id)])
+    } catch (err) { setError(String(err)) }
+    finally { setBusy(false) }
+  }
+
+  async function openTreeAction(path: TreeCreatePath, action: FolderAction) {
+    if (busy || scanRunning || rootId === null) return
+    const node = path[path.length - 1]
+    setError('')
+    if (node.type !== 'item') {
+      if (action === 'delete') return changeBranch(path, null)
+      setBranchName(node.label.split(' / ').at(-1) ?? '')
+      setBranchRename(path)
+      return
+    }
+    if (node.id === undefined) return
+    setBusy(true)
+    const token = ++navigation.current
+    try {
+      const detail = await api.item(node.id)
+      if (token !== navigation.current || rootId !== activeRootRef.current) return
+      if (detail.root_id !== rootId || detail.code !== node.label || detail.category_code !== path[0].key ||
+          detail.year !== path[1].key || detail.period !== path[2].key || detail.building !== path[3].key) {
+        throw new Error('資料樹已變更，請重新掃描')
+      }
+      if (action === 'delete') {
+        setFolderToDelete(detail)
+      } else {
+        setSyncDialog(true)
+        setNewFolderName(detail.code)
+        setFolderRename(detail)
+      }
+    } catch (err) {
+      if (token === navigation.current) setError(err instanceof Error ? err.message : '無法讀取資料夾')
+    } finally { setBusy(false) }
+  }
+
+  async function changeBranch(path: TreeCreatePath, name: string | null) {
+    if (busy || scanRunning || rootId === null) return
+    const keys = path.map(n => n.key)
     setBusy(true)
     setError('')
     try {
-      await api.renameItemFolder(folderRename.id, newFolderName)
-      const updated = await api.item(folderRename.id)
-      setItem(updated)
-      setSelected((current) => current ? { ...current, label: updated.code } : current)
+      const preview = await api.treeFolder(rootId, keys, name)
+      if (activeRootRef.current !== rootId || !preview.revision) return
+      const message = preview.target
+        ? '更改資料夾名稱？\n' + preview.source + '\n→ ' + preview.target +
+          '\n包含 ' + preview.devices + ' 台設備、' + preview.photos + ' 張已索引照片，共 ' + preview.files +
+          ' 個檔案。\n保留檔案內容與檔名。路徑變更後，原照片共用例外需重新確認。'
+        : '確定刪除這個空資料夾？\n' + preview.source + '\n不會刪除上層資料夾。'
+      if (!await confirmDialog(message) || activeRootRef.current !== rootId) return
+      await api.treeFolder(rootId, keys, name, preview.revision)
+      if (activeRootRef.current !== rootId) return
+      setBranchRename(null)
+      const previousKey = branchPathKey(path)
+      const nextKey = preview.label ? branchPathKey([...path.slice(0, -1), {
+        type: path[path.length - 1].type, key: preview.label,
+      }]) : null
+      setExpandedByRoot(previous => ({
+        ...previous, [rootId]: updateBranchPaths(previous[rootId] ?? treeCategoryKeys(), previousKey, nextKey),
+      }))
+      setTreeReveal(nextKey ? { rootId, path: nextKey } : null)
+      setIssueRevision(n => n + 1)
+      setCacheMessage(preview.target ? '已更名為 ' + preview.label : '已刪除空資料夾 ' + preview.source)
       await refreshTree(rootId)
+      if (item?.relative_path.startsWith(preview.source + '/') && selectedItemIdRef.current === item.id) {
+        const updated = await api.item(item.id)
+        if (activeRootRef.current === rootId && selectedItemIdRef.current === item.id) setItem(updated)
+      }
+    } catch (err) {
+      if (activeRootRef.current === rootId) setError(err instanceof Error ? err.message : '資料夾操作失敗')
+    } finally { setBusy(false) }
+  }
+
+  async function confirmFolderRename() {
+    if (!folderRename || rootId !== folderRename.root_id || scanRunning || busy) return
+    setBusy(true)
+    setError('')
+    try {
+      const sync = folderRename.category_code === 'extinguisher' && syncDialog &&
+        !!(selectedNote(newFolderName) || (selectedNote(folderRename.code) && !folderIssue(newFolderName, extinguisher, issueLabels).note))
+      await api.renameItemFolder(folderRename.id, newFolderName, sync, folderRename.revision)
+      if (rootId !== activeRootRef.current) return
+      if (sync) await refreshIssueLabels()
+      setIssueRevision(n => n + 1)
       setFolderRename(null)
+      await refreshTree(rootId)
+      const updated = await api.item(folderRename.id)
+      if (rootId !== activeRootRef.current) return
+      if (selectedItemIdRef.current === updated.id) {
+        setItem(updated)
+        setSelected(current => current?.id === updated.id ? { ...current, label: updated.code } : current)
+      }
       setCacheMessage(`資料夾已更名為 ${updated.code}；照片內容保持不變。`)
     } catch (err) {
       setError(err instanceof Error ? err.message : '資料夾更名失敗')
@@ -610,7 +727,14 @@ export default function App() {
   }, [item?.id])
 
   useEffect(() => {
+    navigation.current++
+    setInspecting(null)
+    setDuplicateUpload(null)
+    setMatchPreview(null)
     activeRootRef.current = rootId
+    setBranchRename(null)
+    setFolderRename(null)
+    setFolderToDelete(null)
     readinessRequest.current += 1
     setStartupReadiness(null)
     scanMonitorToken.current += 1
@@ -790,14 +914,49 @@ export default function App() {
     }
   }
 
+  useEffect(() => {
+    if (!inspecting || item?.id !== inspecting.item_id) return
+    const tile = photoPanelRef.current?.querySelector('[data-photo-id="' + inspecting.photo_id + '"]')
+    tile?.classList.add('duplicate-focus')
+    tile?.scrollIntoView({ block: 'center' })
+    return () => tile?.classList.remove('duplicate-focus')
+  }, [inspecting, item])
+
+  async function visitMatch(match?: DuplicatePhotoRecord) {
+    const pending = duplicateUpload
+    if (busy || !pending || rootId !== pending.rootId) return
+    const token = ++navigation.current
+    setBusy(true)
+    setMatchError('')
+    try {
+      const detail = await api.item(match?.item_id ?? pending.itemId)
+      if (navigation.current !== token || activeRootRef.current !== pending.rootId) return
+      if (detail.root_id !== pending.rootId || (match
+        ? !detail.photos.some(p => p.id === match.photo_id && p.relative_path === match.relative_path && p.mtime_ns === match.mtime_ns)
+        : detail.relative_path !== pending.originPath || !displaySlotsForItem(detail).includes(pending.slot)
+          || (pending.replacePhotoId != null && !detail.photos.some(p => p.id === pending.replacePhotoId)))) {
+        throw new Error('設備或照片已變更，請取消並重新選擇。')
+      }
+      setTreeQuery('')
+      focusCreatedTreePath(pending.rootId, itemBranchPath(detail.category_code, detail.year, detail.period, detail.building, detail.id))
+      setSelected({ type: 'item', key: String(detail.id), id: detail.id, label: detail.code })
+      setItem(detail)
+      setInspecting(match ?? null)
+    } catch (err) {
+      if (navigation.current === token) setMatchError(String(err))
+    } finally { setBusy(false) }
+  }
+
   async function selectItem(node: TreeNode) {
+    const token = ++navigation.current
     // A new selection should reveal the photo heading even when the previous item was scrolled.
     if (photoPanelRef.current) photoPanelRef.current.scrollTop = 0
     setSelected(node)
     setItem(null)
     if (node.id === undefined) return
     try {
-      setItem(await api.item(node.id))
+      const detail = await api.item(node.id)
+      if (token === navigation.current) setItem(detail)
     } catch (err) {
       setError(err instanceof Error ? err.message : '讀取照片資料失敗')
     }
@@ -875,6 +1034,7 @@ export default function App() {
 
   async function upload(slot: string, file: File, replacePhotoId?: number, allowDuplicate = false) {
     if (!item || rootId === null) return
+    if (inspecting) { setError('請先返回原設備或放棄此次貼上。'); return }
     const uploadRoot = rootId
     const uploadItemId = item.id
     if (scanRunning) {
@@ -909,6 +1069,8 @@ export default function App() {
           }
         })
     } catch (err) {
+      if (activeRootRef.current !== uploadRoot || selectedItemIdRef.current !== uploadItemId) return
+      setMatchError('')
       const message = err instanceof Error ? err.message : '照片匯入失敗'
       if (err instanceof ApiError && err.details?.code === 'duplicate_index_required') {
         setDuplicateUpload(null)
@@ -922,7 +1084,7 @@ export default function App() {
         message.startsWith('相同圖片已存在：')
       )) {
         setDuplicateUpload({
-          rootId, itemId: item.id, slot, file, replacePhotoId, reason: message,
+          rootId, itemId: item.id, originPath: item.relative_path, slot, file, replacePhotoId, reason: message,
           matches: err instanceof ApiError ? err.details?.matches ?? [] : [],
         })
       } else {
@@ -938,7 +1100,7 @@ export default function App() {
     setIndexGuideDialog(false)
     setScanGuideTicket(++nextGuideTicket.current)
     setRootId(indexRequired.rootId)
-    setView('quality')
+    setView('duplicates')
     setError('')
   }
 
@@ -949,11 +1111,7 @@ export default function App() {
       pendingStatsNavigation.current = { rootId: pending.rootId, itemId: pending.itemId }
       setRootId(pending.rootId)
       setCacheMessage('重複掃描已完成；已保留原本待貼上的照片。請按下方「重新嘗試貼上」繼續。')
-    } else if (startupGuideRootId !== null) {
-      setRootId(startupGuideRootId)
-      setCacheMessage('重複掃描已完成，可以開始貼上照片。')
     }
-    setStartupGuideRootId(null)
     setView('browse')
   }
 
@@ -971,24 +1129,29 @@ export default function App() {
     void upload(pending.slot, pending.file, pending.replacePhotoId)
   }
 
-  async function confirmDeleteItemFolder() {
-    if (!folderToDelete || rootId === null) return
-    if (scanRunning) {
-      setError('掃描進行中，請等待完成或先取消掃描再刪除資料夾。')
-      return
+  async function confirmDeleteItemFolder(confirmation: DeleteConfirmation) {
+    if (!folderToDelete?.revision || rootId !== folderToDelete.root_id || rootId !== activeRootRef.current ||
+        busy || scanRunning || confirmation.name !== folderToDelete.code) {
+      throw new Error('設備或掃描狀態已變更，請重新選取設備。')
     }
-    
     setBusy(true)
     setError('')
     try {
-      await api.deleteItem(folderToDelete.id)
-      await refreshTree(rootId)
-      setSelected(null)
-      setItem(null)
+      await api.deleteItem(folderToDelete.id, folderToDelete.revision, confirmation)
+      if (rootId !== activeRootRef.current) return
+      if (selected?.id === folderToDelete.id) {
+        navigation.current++
+        setSelected(null)
+        setItem(null)
+      }
       setFolderToDelete(null)
-      setFolderDeleteInput('')
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '刪除資料夾失敗')
+      setIssueRevision(n => n + 1)
+      setCacheMessage('已刪除設備資料夾 ' + folderToDelete.code)
+      try {
+        await Promise.all([refreshTree(rootId), refreshCacheState(rootId)])
+      } catch {
+        if (rootId === activeRootRef.current) setError('設備已刪除，清單更新失敗，請重新掃描。')
+      }
     } finally {
       setBusy(false)
     }
@@ -1229,7 +1392,19 @@ export default function App() {
     setTreeReveal({ rootId: targetRootId, path: branchPathKey(path) })
   }
 
+  function setAllBranches(open: boolean) {
+    if (rootId === null) return
+    setTreeReveal(null)
+    const next = open ? branchKeys : []
+    if (searching) setSearchPaths(next)
+    else setExpandedByRoot(previous => ({ ...previous, [rootId]: next }))
+  }
+
   function toggleExpandedTreePath(targetRootId: number, pathKey: string) {
+    if (searching) {
+      setSearchPaths(previous => toggleTreeBranch(previous ?? branchKeys, [], pathKey))
+      return
+    }
     const defaults = treeCategoryKeys()
     setExpandedByRoot((previous) => ({
       ...previous,
@@ -1273,7 +1448,12 @@ export default function App() {
       } else if (last.type === 'building') {
         const created = await api.createItem({
           root_id: rootId, category_code: category, year, period, building, code: name,
+          sync_issue: category === 'extinguisher' && syncDialog && !!selectedNote(name),
         })
+        if (category === 'extinguisher' && syncDialog && selectedNote(name)) {
+          setIssueRevision(n => n + 1)
+          await refreshIssueLabels()
+        }
         setSelected({ type: 'item', id: created.id, key: String(created.id), label: created.code })
         setItem(created)
         createdPath = [...treeCreatePath, { type: 'item', key: String(created.id) }]
@@ -1301,7 +1481,13 @@ export default function App() {
     setBusy(true)
     setError('')
     try {
-      const created = await api.createItem({ root_id: rootId, ...newItem })
+      const sync = newItem.category_code === 'extinguisher' && syncNew && !!selectedNote(newItem.code)
+      const created = await api.createItem({ root_id: rootId, ...newItem, sync_issue: sync })
+      if (sync) {
+        setIssueRevision(n => n + 1)
+        await refreshIssueLabels()
+      }
+      setSyncNew(true)
       focusCreatedTreePath(
         rootId,
         itemBranchPath(
@@ -1404,7 +1590,7 @@ export default function App() {
       <header className="topbar">
         <div>
           <strong>FireLens</strong>
-          <span>照片管理、核對與離線工作 · v{appInfo?.version ?? '1.13.0'}</span>
+          <span>照片管理、核對與離線工作 · v{appInfo?.version ?? '1.14.0'}</span>
         </div>
         <div className="root-controls">
           <label htmlFor="root-select">根目錄</label>
@@ -1415,7 +1601,7 @@ export default function App() {
           <button type="button" onClick={() => void startScan(false)} disabled={rootId === null || scanRunning}>
             {scanRunning ? '掃描中…' : '重新掃描'}
           </button>
-          {scanRunning && <button type="button" className="outline-button" onClick={() => void cancelScan()}>取消掃描</button>}
+          {indexing && <button type="button" className="outline-button" onClick={() => void cancelScan()}>取消掃描</button>}
           {rootStatusInfo && (
             <span className={`connection-badge ${rootStatusInfo.connected ? 'online' : 'offline'}`}>
               {rootStatusInfo.connected ? '已連線' : '離線快取'}
@@ -1436,6 +1622,7 @@ export default function App() {
         <button type="button" className={view === 'statistics' ? 'active' : ''} onClick={() => setView('statistics')}>異常統計</button>
         <button type="button" className={view === 'organizer' ? 'active' : ''} onClick={() => setView('organizer')}>整理工具</button>
         <button type="button" className={view === 'quality' ? 'active' : ''} onClick={() => setView('quality')}>照片品質檢查</button>
+        <button type="button" className={view === 'duplicates' ? 'active' : ''} onClick={() => setView('duplicates')}>重複照片</button>
         <button type="button" className={view === 'settings' ? 'active' : ''} onClick={() => setView('settings')}>設定</button>
         <button type="button" className={view === 'publicSheets' ? 'active' : ''} onClick={() => setView('publicSheets')}>查看滅火器資料</button>
       </nav>
@@ -1553,6 +1740,9 @@ export default function App() {
           >
             建立資料夾
           </button>
+          {newItem.category_code === 'extinguisher' && <FolderIssue name={newItem.code} category={extinguisher}
+            labels={issueLabels} sync={syncNew} setSync={setSyncNew} busy={busy}
+            change={code => setNewItem({ ...newItem, code })} />}
           <small>月份與棟別右側「＋」可直接建立新的實體資料夾；類別、年份、月份與棟別會記住上次選擇，連續建立時只要輸入編號。</small>
         </section>
       )}
@@ -1578,15 +1768,33 @@ export default function App() {
         </div>
       )}
 
-      <section className="workspace">
+      {inspecting && duplicateUpload && <div className="duplicate-return" role="status">
+        <span>查看重複照片 · {inspecting.filename}　待加入的照片尚未儲存</span>
+        <button type="button" disabled={busy} onClick={() => void visitMatch()}>返回原設備</button>
+        <button type="button" disabled={busy} onClick={() => { setInspecting(null); setDuplicateUpload(null) }}>放棄此次貼上</button>
+        {matchError}
+      </div>}
+      <section className="workspace" data-info-open={infoOpen}>
         <aside className="panel tree-panel" aria-label="照片資料夾樹">
-          <div className="panel-title"><h2>資料樹</h2><span>{countItems(filteredNodes)} / {countItems(nodes)} 筆</span></div>
+          <div className="panel-title tree-header">
+            <div className="tree-count"><h2>資料樹</h2><span>{countItems(filteredNodes)} / {countItems(nodes)} 筆</span></div>
+            <div className="tree-actions" role="group" aria-label={searching ? '搜尋結果展開控制' : '資料樹展開控制'}>
+              <button type="button" disabled={rootId === null || !branchKeys.length} onClick={() => setAllBranches(true)}>全部展開</button>
+              <button type="button" disabled={rootId === null || !branchKeys.length} onClick={() => setAllBranches(false)}>全部收合</button>
+            </div>
+          </div>
+          {!!suggested.length && <details className="folder-suggestions">
+            <summary>資料夾異常待確認（{suggested.length}）</summary>
+            {suggested.map(n => <button type="button" key={n.id} disabled={busy}
+              onClick={() => void selectItem(n)}>{n.label}</button>)}
+          </details>}
           <input className="tree-search" type="search" value={treeQuery} onChange={(event) => setTreeQuery(event.target.value)} placeholder="搜尋棟別、月份或設備編號" aria-label="搜尋照片資料樹" />
           <TreeView key={rootId ?? 'no-root'} nodes={filteredNodes}
             selectedId={selected?.id ?? null}
+            actionsDisabled={busy || scanRunning || rootStatusInfo?.connected === false}
+            onFolderAction={(path, action) => void openTreeAction(path, action)}
             onSelectItem={(node) => { setTreeReveal(null); void selectItem(node) }}
-            expandAll={Boolean(deferredTreeQuery.trim())}
-            expandedPaths={rootId === null ? undefined : expandedByRoot[rootId]}
+            expandedPaths={expandedPaths}
             onToggle={(pathKey) => {
               if (rootId !== null) toggleExpandedTreePath(rootId, pathKey)
               setTreeReveal(null)
@@ -1595,7 +1803,7 @@ export default function App() {
             onCreate={(path) => {
               if (busy || scanRunning) { setError('掃描或其他操作進行中，無法建立資料夾'); return }
               setTreeCreatePath(path)
-              setTreeCreateName('')
+              setSyncDialog(true); setTreeCreateName('')
             }} />
         </aside>
 
@@ -1605,7 +1813,7 @@ export default function App() {
               <div className="folder-title-row">
                 <h2>{item?.code ?? '照片槽位'}</h2>
                 {item && (
-                  <button type="button" className="secondary-button" onClick={() => { setFolderRename(item); setNewFolderName(item.code) }} disabled={busy || scanRunning || rootStatusInfo?.connected === false}>
+                  <button type="button" className="secondary-button" onClick={() => { setFolderRename(item); setSyncDialog(true); setNewFolderName(item.code) }} disabled={busy || scanRunning || rootStatusInfo?.connected === false}>
                     更改名稱
                   </button>
                 )}
@@ -1628,7 +1836,7 @@ export default function App() {
                       disabled={busy || scanRunning}
                       onClick={() => void undoLastSlotTransfer()}>復原上次照片交換</button>
                   )}
-                  <button type="button" className="danger-button" onClick={() => setFolderToDelete(item)} disabled={busy || scanRunning}>
+                  <button type="button" className="danger-button" onClick={() => { setError(''); setFolderToDelete(item) }} disabled={busy || scanRunning || rootStatusInfo?.connected === false}>
                     刪除
                   </button>
                 </>
@@ -1636,6 +1844,10 @@ export default function App() {
               <span>{item ? item.status : 'M2'}</span>
             </div>
           </div>
+          {currentSuggestion && <div className="duplicate-return">
+            資料夾標示「{currentSuggestion}」，與目前統計不同。
+            <button type="button" disabled={busy} onClick={() => void acceptSuggestion()}>確認登記異常</button>
+          </div>}
           {!item && <div className="empty-state"><b>選擇左側編號</b><p>選定設備後，可直接把照片拖到「編號／藥劑／完成」或「前／中／後」槽位。</p></div>}
           {item && (
             <>
@@ -1670,7 +1882,7 @@ export default function App() {
                     {extras.map((photo) => (
                       <article
                         key={photo.id}
-                        className="unmapped-photo-card"
+                        className="unmapped-photo-card" data-photo-id={photo.id}
                         draggable={!busy && !scanRunning && rootStatusInfo?.connected !== false && !photo.cloud_placeholder}
                         onDragStart={(event) => {
                           event.dataTransfer.setData(INTERNAL_PHOTO_DRAG_TYPE, String(photo.id))
@@ -1703,7 +1915,18 @@ export default function App() {
           )}
         </section>
 
-        <aside className="panel info-panel" aria-label="掃描資訊">
+        <div className="panel info-rail">
+          <button type="button" className="info-toggle" aria-controls="browse-info" aria-expanded={infoOpen}
+            aria-label={infoOpen ? '收合資訊欄' : '展開資訊欄'} title={infoOpen ? '收合資訊欄' : '展開資訊欄'}
+            onClick={() => setInfoOpen(open => !open)}>
+            <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor"
+              strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+              <path d={infoOpen ? 'M9 5l7 7-7 7' : 'M15 5l-7 7 7 7'} />
+            </svg>
+            <span>資訊</span>
+          </button>
+        </div>
+        <aside className="panel info-panel" id="browse-info" aria-label="掃描資訊" hidden={!infoOpen}>
           <div className="panel-title"><h2>資訊</h2></div>
           <dl className="stats">
             <div><dt>項目</dt><dd>{countItems(nodes)}</dd></div>
@@ -1765,8 +1988,8 @@ export default function App() {
               <p>{indexRequired.message}</p>
               <p>待貼圖片：<b>{indexRequired.file.name}</b>　設備槽位：<b>{indexRequired.slot}</b></p>
               <ol>
-                <li>點「前往重複掃描」，自動開啟照片品質檢查的「重複圖片」分頁。</li>
-                <li>依照高亮提示，按「開始重複掃描」（預設增量掃描）。</li>
+                <li>點「前往重複掃描」，自動開啟「重複照片」分頁。</li>
+                <li>依照高亮提示，按「開始重複掃描」（依有效指紋建議模式）。</li>
                 <li>掃描完成再返回照片牆，點「重新嘗試貼上」。</li>
               </ol>
               <p className="help-text">不會自動掃描大量照片，也不會在未完成檢查前跳過重複防護。</p>
@@ -1782,13 +2005,18 @@ export default function App() {
         </ModalBackdrop>
       )}
 
-      {duplicateUpload && (
+      <InspectorImageViewer images={(duplicateUpload?.matches ?? []).map(m => ({
+        id: m.photo_id, filename: m.filename, title: m.code + ' · ' + m.filename, subtitle: m.category,
+        path: m.relative_path, src: '/api/photos/' + m.photo_id + '/content?v=' + m.mtime_ns,
+      }))} activeId={matchPreview} onSelect={setMatchPreview} onClose={() => setMatchPreview(null)} label="已有照片預覽" />
+      {duplicateUpload && !inspecting && matchPreview === null && (
         <ModalBackdrop onCancel={() => { if (!busy) setDuplicateUpload(null) }} className="preview-backdrop" role="presentation"
           onMouseDown={() => !busy && setDuplicateUpload(null)}>
           <section className="prompt-dialog paste-confirm-dialog" role="dialog" aria-modal="true"
             aria-label="確認儲存重複圖片" onMouseDown={(event) => event.stopPropagation()}>
             <div className="prompt-header">發現相同圖片</div>
             <div className="prompt-body">
+              {matchError && <p role="alert">{matchError}</p>}
               <p>{duplicateUpload.reason}</p>
               <p>準備新增：{item?.code} · 槽位：{duplicateUpload.slot}</p>
               {!!duplicateUpload.matches.length && (
@@ -1813,11 +2041,10 @@ export default function App() {
                     {match.category}／{match.year}／{match.period}／{match.building}
                     ／{match.code}／{match.slot || '未對應'}／{match.filename}
                     <small title={match.relative_path}>{match.relative_path}</small>
-                    <button type="button" onClick={() => {
-                      pendingStatsNavigation.current = { rootId: duplicateUpload.rootId, itemId: match.item_id }
-                      setDuplicateUpload(null)
-                      setView('browse')
-                    }}>查看原照片</button>
+                    <button type="button" disabled={busy} onClick={() => setMatchPreview(match.photo_id)}>
+                      <img loading="lazy" width="48" height="40" alt="" src={'/api/photos/' + match.photo_id + '/thumbnail?v=' + match.mtime_ns} />
+                      放大查看</button>
+                    <button type="button" disabled={busy} onClick={() => void visitMatch(match)}>查看原照片 · 前往該設備</button>
                   </li>
                 ))}
               </ul>
@@ -1829,7 +2056,7 @@ export default function App() {
                 onClick={() => {
                   const pending = duplicateUpload
                   setDuplicateUpload(null)
-                  if (item?.id !== pending.itemId || rootId !== pending.rootId) { setError('選取設備或來源已變更，已取消'); return }
+                  if (item?.id !== pending.itemId || rootId !== pending.rootId || item.relative_path !== pending.originPath || !orderedSlots.includes(pending.slot)) { setError('選取設備或來源已變更，已取消'); return }
                   void upload(pending.slot, pending.file, pending.replacePhotoId, true)
                 }}>仍要儲存</button>
             </div>
@@ -1993,8 +2220,8 @@ export default function App() {
         null // StatisticsView stays mounted below.
       ) : view === 'organizer' ? (
         <OrganizerView roots={roots} defaultRootId={rootId} />
-      ) : view === 'quality' ? (
-        null // PhotoQualityView stays mounted in RetainedView below.
+      ) : view === 'quality' || view === 'duplicates' ? (
+        null // Both photo workspaces stay mounted in RetainedView below.
       ) : view === 'publicSheets' ? (
         <PublicSheetsView />
       ) : (
@@ -2015,7 +2242,7 @@ export default function App() {
 
       {(visitedTabs.statistics || view === 'statistics') && (
         <RetainedView visible={view === 'statistics'}>
-        <StatisticsView
+        <StatisticsView revision={issueRevision}
           roots={roots}
           onLabelsChanged={() => void refreshIssueLabels().catch((err) => setError(String(err)))}
           onOpenItem={(nextRootId, itemId) => {
@@ -2034,10 +2261,7 @@ export default function App() {
       {(visitedTabs.quality || view === 'quality') && (
         <RetainedView visible={view === 'quality'}>
           <PhotoQualityView roots={roots} defaultRootId={rootId}
-            isActive={view === 'quality'} guideTicket={scanGuideTicket} guidedRootId={indexRequired?.rootId ?? startupGuideRootId}
-            guideHasPendingPaste={indexRequired !== null}
-            onGuideFinish={returnFromGuidedScan}
-            onGuideCancel={() => { setScanGuideTicket(null); setStartupGuideRootId(null); setView('browse') }}
+            isActive={view === 'quality'}
             onOpenItem={(nextRootId, itemId) => {
               pendingStatsNavigation.current = { rootId: nextRootId, itemId }
               setRootId(nextRootId)
@@ -2045,22 +2269,49 @@ export default function App() {
             }} />
         </RetainedView>
       )}
+      {(visitedTabs.duplicates || view === 'duplicates') && (
+        <RetainedView visible={view === 'duplicates'}>
+          <DuplicatePhotoView roots={roots} defaultRootId={rootId} slotOrder={appSettings?.slot_order}
+            onItemChanged={updated => {
+              if (activeRootRef.current !== updated.root_id) return
+              if (selectedItemIdRef.current === updated.id) setItem(updated)
+              void Promise.allSettled([refreshTree(updated.root_id), refreshCacheState(updated.root_id)])
+            }}
+            directScans={directScans} indexingRootId={indexing ? rootId : null} isActive={view === 'duplicates'} guideTicket={scanGuideTicket} guidedRootId={indexRequired?.rootId}
+            guideHasPendingPaste={indexRequired !== null}
+            onGuideFinish={returnFromGuidedScan}
+            onGuideCancel={() => { setScanGuideTicket(null); setView('browse') }} />
+        </RetainedView>
+      )}
 
       {showStartupReadiness && startupReadiness && (
-        <AppConfirmDialog title="貼圖前，先完成重複照片掃描" cancelLabel="稍後再說"
-          confirmLabel="前往重複掃描 →"
+        <StartupScanPrompt key={startupReadiness.root_id} readiness={startupReadiness}
+          label={roots.find(root => root.id === startupReadiness.root_id)?.label ?? ''}
           onCancel={() => { readinessRequest.current += 1; setStartupReadiness(null) }}
-          onConfirm={() => {
-            setStartupGuideRootId(startupReadiness.root_id)
+          onStart={full => {
+            const id = startupReadiness.root_id
+            if (activeRootRef.current !== id) return
             setStartupReadiness(null)
-            setScanGuideTicket(++nextGuideTicket.current)
-            setView('quality')
-          }}>
-          <p><b>{roots.find(root => root.id === startupReadiness.root_id)?.label}</b> 的照片索引已載入，目前有 <b>{startupReadiness.pending}</b> 張本機照片尚未建立最新指紋。</p>
-          <p>建議先完成重複照片掃描，避免貼上時才中斷。按「前往重複掃描」後，會引導你手動開始增量掃描。</p>
-          <p className="help-text">這個提示不會自動掃描、下載雲端照片或儲存圖片。</p>
-        </AppConfirmDialog>
+            const request = api.duplicateScan(id, full)
+            setDirectScans(previous => ({ ...previous, [id]: { request, phase: 'starting' } }))
+          }} />
       )}
+      {Object.entries(directScans).map(([key, scan]) => {
+        const id = Number(key)
+        return <FloatingScan key={id} id={id} request={scan.request}
+          label={roots.find(root => root.id === id)?.label ?? ''} visible={view === 'browse' && rootId === id}
+          onPhase={(phase, completed) => {
+            setDirectScans(previous => ({ ...previous, [id]: { ...scan, phase } }))
+            if (completed && activeRootRef.current === id) {
+              void Promise.allSettled([refreshTree(id), refreshCacheState(id)])
+            }
+          }}
+          onDismiss={() => setDirectScans(previous => {
+            const next = { ...previous }
+            delete next[id]
+            return next
+          })} />
+      })}
 
       {treeCreatePath && (
         <ModalBackdrop onCancel={() => { if (!busy) setTreeCreatePath(null) }} className="preview-backdrop" onMouseDown={() => !busy && setTreeCreatePath(null)}
@@ -2078,11 +2329,37 @@ export default function App() {
                   onChange={(event) => setTreeCreateName(event.target.value)}
                   onKeyDown={(event) => { if (event.key === 'Enter') void createFolderFromTree() }} />
               </label>
+              {treeCreatePath[0]?.key === 'extinguisher' && treeCreatePath.at(-1)?.type === 'building' &&
+                <FolderIssue name={treeCreateName} category={extinguisher} labels={issueLabels}
+                  sync={syncDialog} setSync={setSyncDialog} busy={busy} change={setTreeCreateName} />}
             </div>
             <div className="prompt-footer">
               <button type="button" disabled={busy} onClick={() => setTreeCreatePath(null)}>取消</button>
               <button className="primary-button" type="button" disabled={busy || !treeCreateName.trim()}
                 onClick={() => void createFolderFromTree()}>新增資料夾</button>
+            </div>
+          </section>
+        </ModalBackdrop>
+      )}
+
+      {branchRename && (
+        <ModalBackdrop className="preview-backdrop" onCancel={() => { if (!busy) setBranchRename(null) }}>
+          <section role="dialog" className="prompt-dialog" aria-modal="true" aria-label="更改資料夾名稱">
+            <div className="prompt-header">更改資料夾名稱</div>
+            <div className="prompt-body">
+              <p className="muted">{branchRename.map(n => n.label).join(' / ')}</p>
+              <label>新資料夾名稱
+                <input autoFocus className="prompt-input" value={branchName} maxLength={120} disabled={busy}
+                  onChange={event => { setBranchName(event.target.value); setError('') }} />
+              </label>
+              {error && <p role="alert" className="error-banner">{error}</p>}
+            </div>
+            <div className="prompt-footer">
+              <button type="button" disabled={busy} onClick={() => setBranchRename(null)}>取消</button>
+              <button type="button" className="primary-button" onClick={() => void changeBranch(branchRename, branchName)}
+                disabled={busy || scanRunning || !branchName.trim() || branchName === branchRename.at(-1)?.label.split(' / ').at(-1)}>
+                {busy ? '檢查中…' : '預覽更名'}
+              </button>
             </div>
           </section>
         </ModalBackdrop>
@@ -2096,9 +2373,12 @@ export default function App() {
               <label>新資料夾名稱
                 <input autoFocus className="prompt-input" value={newFolderName} maxLength={120} onChange={(event) => setNewFolderName(event.target.value)} disabled={busy} />
               </label>
+              {folderRename.category_code === 'extinguisher' && <FolderIssue name={newFolderName} original={folderRename.code}
+                category={extinguisher} labels={issueLabels} sync={syncDialog} setSync={setSyncDialog} busy={busy} change={setNewFolderName} />}
               <p><strong>{folderRename.code}</strong> → <strong>{newFolderName || '（尚未輸入）'}</strong></p>
               <p className="muted">來源：{folderRename.relative_path}</p>
-              <p className="muted">保留內部 {folderRename.photo_count} 張照片及所有子資料夾，只更動資料夾名稱。</p>
+              {error && <p role="alert" className="error-banner">{error}</p>}
+              <p className="muted">保留內部 {folderRename.photo_count} 張照片及所有子資料夾，原照片不改名，不符合新槽位的照片將列為未對應。</p>
               <p className="warning-banner">提醒：既有清冊的設備編號不會自動修改，更名後可能需要重新核對。</p>
             </div>
             <div className="prompt-footer">
@@ -2109,32 +2389,9 @@ export default function App() {
         </ModalBackdrop>
       )}
 
-      {folderToDelete && (
-        <ModalBackdrop onCancel={() => { if (!busy) { setFolderToDelete(null); setFolderDeleteInput('') } }} className="preview-backdrop" onClick={() => { setFolderToDelete(null); setFolderDeleteInput('') }}>
-          <div className="prompt-dialog" role="dialog" aria-modal="true" aria-label="確認刪除" onClick={(e) => e.stopPropagation()}>
-            <div className="prompt-header">刪除資料夾</div>
-            <div className="prompt-body">
-              <p>請輸入資料夾名稱 <strong>{folderToDelete.code}</strong> 確認刪除：</p>
-              <p style={{ marginTop: '8px', color: '#b34526', fontSize: '13px' }}>注意：這會將此資料夾與內部照片一併徹底刪除！</p>
-              <input 
-                className="prompt-input" 
-                autoFocus
-                placeholder={folderToDelete.code}
-                value={folderDeleteInput} 
-                onChange={e => setFolderDeleteInput(e.target.value)} 
-              />
-            </div>
-            <div className="prompt-footer">
-              <button type="button" onClick={() => { setFolderToDelete(null); setFolderDeleteInput('') }}>取消</button>
-              <button 
-                type="button" 
-                className="danger" 
-                onClick={() => void confirmDeleteItemFolder()} 
-                disabled={busy || folderDeleteInput !== folderToDelete.code}
-              >確定</button>
-            </div>
-          </div>
-        </ModalBackdrop>
+      {folderToDelete && folderToDelete.root_id === rootId && (
+        <DeviceDeleteDialog key={folderToDelete.id} item={folderToDelete} busy={busy} scanning={scanRunning}
+          onClose={() => setFolderToDelete(null)} onConfirm={confirmDeleteItemFolder} />
       )}
 
       {photoToDelete && (

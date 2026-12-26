@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sqlite3
 import unicodedata
@@ -10,7 +11,7 @@ from contextlib import suppress
 from pathlib import Path
 
 from .scanner import _slot_for, _status_for, refresh_item_index
-from .settings import custom_slots_for
+from .settings import conditional_slots, custom_slots_for, folder_rules, required_for
 from .storage import sha256_file
 
 VARIANT_CHARACTERS = {"徳": "德"}
@@ -173,6 +174,7 @@ def analyze_root(conn: sqlite3.Connection, root_id: int) -> dict[str, object]:
     rename_candidates: list[dict[str, object]] = []
     unresolved_dirty: list[dict[str, object]] = []
 
+    rules = folder_rules(conn)
     for row in photo_rows:
         path = _safe_path(root, row["relative_path"])
         if row["cloud_placeholder"]:
@@ -200,6 +202,9 @@ def analyze_root(conn: sqlite3.Connection, root_id: int) -> dict[str, object]:
         )
 
         target_name, reason = _canonical_filename(row["filename"])
+        override = conditional_slots(rules, row["category_code"], row["code"])
+        if override and target_name and Path(target_name).stem not in override:
+            target_name, reason = None, None
         if target_name is None:
             if row["category_code"] == "extinguisher" and row["slot"] is None:
                 unresolved_dirty.append(
@@ -556,7 +561,7 @@ def _update_photo_after_rename(
 ) -> None:
     row = conn.execute(
         """
-        SELECT c.code AS category_code
+        SELECT c.code AS category_code,i.code,c.slots_json,c.filename_aliases_json
         FROM item AS i JOIN category AS c ON c.id=i.category_id
         WHERE i.id=?
         """,
@@ -567,7 +572,9 @@ def _update_photo_after_rename(
     info = target.stat(follow_symlinks=False)
     category_code = str(row["category_code"])
     custom_slots = custom_slots_for(conn, category_code)
-    slot = _slot_for(category_code, target.name, custom_slots)
+    required = required_for(conn, category_code, row["code"], row["slots_json"])
+    aliases = json.loads(row["filename_aliases_json"])
+    slot = _slot_for(category_code, target.name, custom_slots, required, aliases)
     with conn:
         conn.execute(
             """
@@ -593,7 +600,11 @@ def _update_photo_after_rename(
         ]
         conn.execute(
             "UPDATE item SET status=?, photo_count=? WHERE id=?",
-            (_status_for(category_code, filenames), len(filenames), item_id),
+            (
+                _status_for(category_code, filenames, required, custom_slots, aliases),
+                len(filenames),
+                item_id,
+            ),
         )
 
 

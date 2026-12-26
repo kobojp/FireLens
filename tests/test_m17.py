@@ -16,8 +16,17 @@ def _folder(root: Path, category: str, period: str, code: str, slots: tuple[str,
         (folder / f"{slot}.jpg").write_bytes(slot.encode())
 
 
-def test_category_selection_and_annotation_safety(db_path: Path, sample_source: Path) -> None:
-    _folder(sample_source, "滅火器", "11月份更換", "致-08-66(失壓)", ("編號", "藥劑", "完成"))
+@pytest.mark.parametrize(
+    "name,slots",
+    [
+        ("致-08-66(失壓)", ("前", "中", "完成")),
+        ("致-08-66(一般備註)", ("編號", "藥劑", "完成")),
+    ],
+)
+def test_category_selection_and_annotation_safety(
+    db_path: Path, sample_source: Path, name, slots
+) -> None:
+    _folder(sample_source, "滅火器", "11月份更換", name, slots)
     _folder(sample_source, "滅火器", "11月份更換", "致-08-67", ("編號",))
     _folder(sample_source, "放置盒", "10月份更換", "致-08-66", ("前", "中", "後"))
     _folder(sample_source, "燈具", "9月份更換", "致-08-66（故障）", ("前", "中", "後"))

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { qualityProgress } from './qualityProgress'
-import { DuplicatePhotoPanel } from './DuplicatePhotoPanel'
 import { InspectorImageViewer } from './InspectorImageViewer'
 import { api } from './api'
 import { qualityPeriodsFromTree } from './qualityPeriods'
@@ -22,21 +21,14 @@ const STATUS: Record<string, string> = {
 }
 
 export function PhotoQualityView({
-  roots, defaultRootId, onOpenItem, isActive = true, guideTicket, guidedRootId, onGuideFinish, onGuideCancel,
-  guideHasPendingPaste = true,
+  roots, defaultRootId, onOpenItem, isActive = true,
 }: {
   roots: RootRecord[]
   defaultRootId: number | null
   onOpenItem: (rootId: number, itemId: number) => void
   isActive?: boolean
-  guideTicket?: number | null
-  guidedRootId?: number | null
-  guideHasPendingPaste?: boolean
-  onGuideFinish?: () => void
-  onGuideCancel?: () => void
 }) {
   const [rootId, setRootId] = useState<number | null>(defaultRootId)
-  const [mode, setMode] = useState<'quality' | 'duplicates'>('quality')
   const [category, setCategory] = useState('')
   const [period, setPeriod] = useState('')
   const [periodTree, setPeriodTree] = useState<{ rootId: number; nodes: TreeNode[] } | null>(null)
@@ -47,7 +39,7 @@ export function PhotoQualityView({
   const [problemOnly, setProblemOnly] = useState(true)
   const [full, setFull] = useState(false)
   const { confirmAction, cancelConfirmation, confirmationDialog } = useAppConfirmation()
-  useEffect(() => cancelConfirmation(), [rootId, mode, cancelConfirmation])
+  useEffect(() => cancelConfirmation(), [rootId, cancelConfirmation])
   const [offset, setOffset] = useState(0)
   const [gallery, setGallery] = useState<QualityGallery | null>(null)
   const [job, setJob] = useState<QualityJob | null>(null)
@@ -71,13 +63,6 @@ export function PhotoQualityView({
   const [exportMessage, setExportMessage] = useState('')
   const [nowSeconds, setNowSeconds] = useState(() => Date.now() / 1000)
 
-
-  useEffect(() => {
-    if (guideTicket == null || guidedRootId == null) return
-    setRootId(guidedRootId)
-    setMode('duplicates')
-    setOffset(0)
-  }, [guideTicket, guidedRootId])
 
   useEffect(() => {
     if (roots.length && !roots.some((r) => r.id === rootId)) {
@@ -112,8 +97,8 @@ export function PhotoQualityView({
     }
   }, [periodOptionsReady, periodOptions, period])
 
-  // A preview belongs only to its current root, mode and filtered page.
-  useEffect(() => { setPreview(null) }, [rootId, mode, category, period, building, query,
+  // A preview belongs only to its current root and filtered page.
+  useEffect(() => { setPreview(null) }, [rootId, category, period, building, query,
     qualityFilter, reviewFilter, sortBy, problemOnly, offset])
 
   useEffect(() => { if (!isActive) setPreview(null) }, [isActive])
@@ -298,45 +283,12 @@ export function PhotoQualityView({
   ))
   const visiblePreviewId = isActive && qualityImages.some(image => image.id === preview) ? preview : null
 
-  if (mode === 'duplicates') {
-    return (
-      <section className="panel quality-page">
-        <div className="panel-title">
-          <h2>照片品質檢查</h2>
-          <span>跨設備完全相同圖片的手動偵測，保留原始檔案</span>
-        </div>
-        <div className="quality-mode-switch" role="group" aria-label="照片品質檢查功能">
-          <button type="button" disabled={guideTicket != null}
-            onClick={() => setMode('quality')}>圖片品質與缺槽位</button>
-          <button type="button" aria-current="page" className="active">重複圖片</button>
-        </div>
-        <div className="quality-controls">
-          <label>照片來源
-            <select value={rootId ?? ''} disabled={guideTicket != null} onChange={e => {
-              setRootId(Number(e.target.value)); setOffset(0)
-            }}>
-              {roots.map(r => <option key={r.id} value={r.id}>{r.label}</option>)}
-            </select>
-          </label>
-        </div>
-        <DuplicatePhotoPanel roots={roots} rootId={rootId} onOpenItem={onOpenItem}
-          isActive={isActive} guideTicket={guideTicket} onGuideFinish={onGuideFinish}
-          guideHasPendingPaste={guideHasPendingPaste}
-          onGuideCancel={onGuideCancel} />
-      </section>
-    )
-  }
-
   return (
     <section className="panel quality-page">
       <div className="panel-title">
         {confirmationDialog}
         <h2>照片品質檢查</h2>
         <span>只分析圖片品質，不修改原圖，也不改設備異常紀錄</span>
-      </div>
-      <div className="quality-mode-switch" role="group" aria-label="照片品質檢查功能">
-        <button type="button" aria-current="page" className="active">圖片品質與缺槽位</button>
-        <button type="button" onClick={() => setMode('duplicates')}>重複圖片</button>
       </div>
       <div className="quality-controls">
         <label>照片來源

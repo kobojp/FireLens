@@ -1,17 +1,181 @@
 # 滅火器燈具照片管理系統 任務文件
 
+## 正式 GitHub Release v1.14.0（2026-12-26）
+
+- [x] R14-01 依使用者授權發布完整 M20。核對指定工作樹、遠端 main、Tag 及 Release 未重複、簽章設定名稱、本機測試與打包證據，審查變更及繁中 docs/releases/v1.14.0.md，不含現場資料、私鑰、本機路徑及建置產物。沿用已驗收 MINOR。
+- 發版前指定工作樹與 origin/main 同為 3772de3，另一工作樹 15796e4 有 55 列異動，僅唯讀核對。已核對本機 PANEL-3 測試及打包紀錄 exit 0、兩項雜湊、更新 E2E、版本、簽章 Secret 名稱與更新說明。排除本機 .codex/config.toml，未新增現場資料或建置產物。
+- [ ] R14-02 通過版本及已提交 Notes 檢查後，非強制推送 main 和 annotated Tag，回讀兩者提交，保留另一工作樹不動。
+- [ ] R14-03 追蹤 Windows Actions 實際測試、安裝包、更新 E2E、簽章及五項資產發布結果。失敗須記錄原因及重驗結果。
+- [ ] R14-04 回讀正式 Latest、Tag 與繁中說明，下載五項資產核對大小、GitHub digest、SHA256SUMS 和內建公鑰 Ed25519 驗章，記錄提交、Run、網址及雜湊，同步 TASKS／README／交接狀態並核對 AGENTS、SPEC，保留現場待驗項。
+
+## M20 資料樹全展開與資訊欄切換（2026-12-26，併入未發布的 v1.14.0）
+
+- [x] PANEL-1 在照片瀏覽資料樹固定區加入「全部展開／全部收合」，按目前根目錄完整階層路徑操作，保留選取、單列切換、新增定位和 A 方案。搜尋時僅操作符合結果的暫時展開狀態，清空後恢復；不可影響另一來源或觸發掃描。
+- [x] PANEL-2 右側資訊欄每次啟動預設隱藏。提供可鍵盤操作、有狀態提示的右側浮動按鈕，展開可捲動資訊、收合歸還照片牆寬度。同次切頁保留開關，維持設備、樹及照片牆狀態；避免遮住按鈕或捲軸。支援亮暗色、最小桌面尺寸與縮放，不改資料或刪除流程。
+- [x] PANEL-2a 合成資料於跟隨系統深色、1100 × 700 重現資訊欄明亮底配淺色標題、卡片正文對比不足。槽位背景過亮僅發生於截圖過渡幀，等待轉場後已恢復，故只調整資訊欄相關明暗對比，保留選取／拖放提示，補樣式測試並在指定與系統深色驗證。
+- [x] PANEL-2b Edge 1100 × 700 對 body 套用 125% 縮放時，原本的 1100px 全頁最小寬度使照片瀏覽出現水平溢出。限瀏覽頁調整窄版寬度與工具換行，補回歸並核對 100%／125%／150% 及等效窄視窗兩種開關狀態、資訊按鈕可達性與照片操作。
+- [x] PANEL-3 新增前端自動測試與合成資料畫面驗證，執行版本、Ruff、pytest、Vitest、TS／Vite、Graphify、Windows EXE 及繁中 Setup、自測、更新 E2E，核對文件並保留既有未提交工作，不發布。
+- 新功能測試先重現 2 項失敗，初版通過 37 項。深色卡片回歸先失敗 1 項，修正後 38 項通過。另重現 125% 橫向溢出，修正窄版後 npm run test -- --run src/treeExpansion.test.ts src/startupGuide.test.tsx src/treeFolders.test.tsx src/browseScrollLayout.test.ts 共 39 項通過。
+- Edge 使用隔離的 970 筆合成設備，核對全展開／收合、搜尋還原、選取、鍵盤與捲動位置、亮色及指定／系統深色資訊卡。1440 × 840 收合時照片牆由 784 加寬至 1073 CSS px。1100 × 700 搭配 100%／125%／150% CSS 縮放，另測 880 × 560、734 × 467，兩種狀態皆無整頁水平溢出。Windows WebView2 隱藏視窗操作 970 筆和資訊開關通過。截圖留本機 docs/panel-closed.png、panel-open.png、panel-system.png。
+- 使用臨時 FIRELENS_DATA_DIR 與 Node 24，uv run --locked python packaging/check_version_consistency.py、pwsh -NoProfile -File packaging/build.ps1 通過。窄版修正後已重新建置，最終依 docs/panel-final.log 與 panel-final.exit（0）。npm ci、lint、Vitest 42 檔 255 項、TypeScript／Vite、Ruff format --check 104 檔與 check、pytest 346 項通過，1 則既有 Starlette 棄用警告。Graphify 重建 graph.json 和 GRAPH_REPORT.md，1,508 節點、3,830 邊、91 社群。
+- EXE 隔離自測、繁中 Setup、portable／installer READY／HEALTHY、7 項故障注入與回復驗證通過。核對內嵌版號、前端三檔、更新器及雜湊、安裝精靈版本。EXE SHA-256 為 888D6165C9C4AAEF910D7728AD8FC5D3B8C40560E043A2643F507584399E7A7D，Setup 為 41F9D6BF060C387261DBCC1F2BA34C36CF31659FB3D746DCF5753F86BF9A5E7E。已同步 AGENTS、README、SPEC、HANDOFF，沿用同一未發布 M20 版本，未推送或發版。
+- [ ] PANEL-4 其他電腦實體 DPI 及現場長清單與 Drive 另驗。
+
+## M20 資料樹 A 方案分層漸層（2026-12-26，併入未發布的 v1.14.0）
+
+- [x] TINT-1 套用已選的 A 方案標準濃度。照片瀏覽年份霧藍、月份／批次青綠、棟別淡杏，僅標題列由左到右淡至透明。支援淺色、深色與系統偏好。保留類別、設備、選取、新增定位、焦點、展開和列操作。預覽的切換開關與滑桿不加入產品，不改檔案操作或刪除規則。
+- [x] TINT-2 新增 Vitest 驗證層級與樣式，隔離合成資料啟動驗證亮暗畫面、操作與縮放。執行版本、Ruff、pytest、Vitest、TS／Vite、Graphify、Windows EXE 及繁中安裝精靈、自測與更新 E2E。同步規則、規格與交接，保留既有未提交工作，不發版。
+- 新增測試在舊樣式下 1 失敗、3 通過，套用後 npm run test -- --run src/browseScrollLayout.test.ts src/treeFolders.test.tsx 共 11 項通過。合成資料在 Edge 核對亮暗與跟隨系統、展開、選取、工具焦點、定位高亮與 CSS 縮放 100%／125%／150%。WebView2 隱藏視窗檢查三色與收合通過，截圖見本機 docs/tint-light.png、docs/tint-dark.png。
+- 本輪隔離 FIRELENS_DATA_DIR，Node 24，uv run --locked python packaging/check_version_consistency.py 與 pwsh -NoProfile -File packaging/build.ps1 通過（docs/tint-build.log，退出 0）。npm ci、lint、Vitest 42 檔 250 項、TS／Vite、Ruff format --check 104 檔及 check、pytest 346 通過，1 則既有 Starlette 棄用警告。Graphify 兩個產物更新，1,502 節點、3,824 邊、94 社群。
+- EXE 隔離自測、繁中 Setup、portable／installer READY／HEALTHY、7 種故障注入與回復通過。核對內嵌版號、前端三檔含三色樣式、更新器及雜湊、安裝包版號。EXE SHA-256 為 EC259D258095EF97A15A06358668719F90E7D3B28FDE213042C4E4DAD235BE66，Setup 為 688DFD9671FAFE3EC24A222C96F443BBBE191409B56B9DDDB3496447AC056411。已同步 AGENTS、README、SPEC、HANDOFF，沿用未發布 M20 版號，不發布。
+- [ ] TINT-3 其他 Windows 電腦的實際 DPI 與現場長清單另驗。
+
+## M20 設備資料夾刪除確認與空目錄保護（2026-12-26，併入未發布的 v1.14.0）
+
+- [x] DEL-1 重現設備 0 張照片、實際仍有隱藏 desktop.ini 被擋的情境。後端唯讀預覽並在刪除時重驗設備、名稱、索引版本、磁碟清單及預覽版本。只有確定為設備且使用者額外勾選才可永久刪除已列出的照片、一般 desktop.ini。其他未列入檔案顯示具體檔名和處理方式，子目錄、連結、未下載、離線、排除、待同步、掃描中、過期操作一律攔截。不得遞迴刪除，保留稽核與重掃。
+- [x] DEL-2 年份、月份／批次、棟別必須完全空白才能刪除，不提供勾選，防止經設備 API 誤刪上層。左樹設備與照片牆共用預覽、未預勾選的內容確認、輸入名稱與明確錯誤。空設備免勾選，取消、重開與切換來源不沿用同意，成功刷新清單與狀態。
+- [x] DEL-3 以隔離合成資料驗證 pytest、Vitest、畫面、API 防誤刪與版本變動，執行版本、Ruff、TS／Vite、Graphify、Windows EXE、安裝精靈、自測與更新 E2E，同步 AGENTS、README、SPEC、HANDOFF。保留既有未提交變更，不發布。現場資料僅唯讀確認目標目錄有一個隱藏 desktop.ini（352 bytes），禁止以原件試刪。
+- 重現與驗證：隔離執行 uv run --locked pytest -q tests/test_tree_folders.py，修正前 4 失敗、11 通過，重現 0 張阻擋、舊版輸入名稱即可刪照片、缺預覽等情形。修正後 15 通過。Vitest treeFolders.test.tsx 7 通過。曾有測試物件欄位不全的 TS2352 及 Ruff E501，補齊資料與折行後全套通過。
+- Edge 操作合成隱藏 desktop.ini 和有照片設備，逐一刪除成功、清單立即移除且保留棟別。WebView2 隱藏視窗確認非空棟別阻擋、取消重開不預勾、刪除測試設備未傷及相鄰設備照片。沒有在真實資料執行刪除。
+- 隔離 Node 24、FIRELENS_DATA_DIR，uv run --locked python packaging/check_version_consistency.py 與 pwsh -NoProfile -File packaging/build.ps1 通過（docs/del-build.log，退出 0）。npm ci、lint、Vitest 42 檔 249 項、TS／Vite、Ruff format --check 104 檔及 check、pytest 346 通過，1 則既有 Starlette 棄用警告。Graphify 重建確認兩個產物更新，1,502 節點、3,824 邊、94 社群。
+- EXE 隔離自測、繁中 Setup、portable／installer READY／HEALTHY、7 種故障注入與回復 E2E 通過。核對內嵌版本、前端三檔、新預覽端點與保護、更新器及雜湊、安裝包版號。EXE SHA-256 為 25E80CC695876D4D872EC35D142518C3B80717E790FB68E145FB8DB4E70B0753，Setup 為 CF6D62413606C0C25A3B9AE5B3191F95322071DA3A5AD52212AAE3B8B7469E66。同步 AGENTS、README、SPEC、HANDOFF，沿用未發布的 M20 版本，不推送。
+- [ ] DEL-4 其他 Windows 安裝環境與真實 Drive 同步另以授權測試資料驗收。
+
+## M20 啟動提醒直接掃描與浮動進度（2026-12-26，併入未發布的 v1.14.0）
+
+- [x] DIRECT-1 取代 U-02 的啟動跳頁步驟。一般索引完成或依設定略過、連線且有待補本機指紋時，同來源每次執行只提醒一次。可稍後或直接在照片瀏覽開始重複掃描。沿用零有效指紋預選完整並二次確認、有可沿用則預選增量，可改選。不得自動啟動，不改待貼圖 409 的獨立返回流程。
+- [x] DIRECT-2 右下浮動面板不阻斷瀏覽，顯示來源、排隊、讀取索引、比對、真實進度與剩餘時間（有足夠樣本才顯示），可取消。完成自動收起，未檢查、失敗及取消明示。避免連點、切來源、過期回應及卸載錯誤。保留目前設備和頁面，已掛載的重複清單與建議同步更新。沿用既有 API、掃描互斥與磁碟防護。
+- [x] DIRECT-3 新增或更新 Vitest 覆蓋提醒、確認、模式、狀態、例外、取消、換來源及保活清單。隔離合成資料驗證 UI，執行版本、Ruff、pytest、Vitest、TS／Vite、Graphify、Windows EXE、繁中安裝包、自測及更新 E2E，同步規則、規格、交接和說明。保留現有未提交工作，不發布。
+- DIRECT-3 初次全套 Vitest 243 通過、1 失敗。m19gLedgerActions.test.tsx 寫死只檢查 starting／running 的舊條件，已同步驗證包含直接掃描狀態的停用按鈕及「掃描中」文字，保留貼圖引導樣式驗證。專項 6 項通過後重跑完整建置。
+- 合成驗收使用隔離資料及 40 張圖片。Edge 自動化確認留在照片瀏覽，完成後自動收起。Windows WebView2 隱藏視窗在 8／40 時點取消，後端回覆 cancelled。重載頁面後預設增量，沿用 9 張，完成 40／40 後面板消失。刻意放慢讀取供觀察，未對現場資料操作。
+- 建置當時使用 Node 24、隔離 FIRELENS_DATA_DIR，uv run --locked python packaging/check_version_consistency.py 及 pwsh -NoProfile -File packaging/build.ps1 通過（docs/direct-build.log，exit 0）。npm ci／lint、Vitest 42 檔 244 通過、TS／Vite、Ruff format --check 104 檔及 check、pytest 341 通過，1 則既有 Starlette 棄用警告。Graphify 重建並確認 graph.json、GRAPH_REPORT.md 更新，1,492 節點、3,780 邊、91 社群。
+- 本機 EXE 隔離自測、繁中安裝包、portable／installer READY／HEALTHY、回復與 7 種故障注入 E2E 通過。核對內嵌版本、前端三檔、更新器及雜湊、安裝包版號相符。EXE SHA-256 為 DCBF235EF8EF33110D05E5B1B016859F18EBC7FA62F757749F12785EF43AFDEF，Setup 為 34EC9C7CC3D6A0820490F1038688ADF57D503607B046D58F225DCEB3660D52C9。已同步 AGENTS、README、SPEC、HANDOFF，未發版。
+- [ ] DIRECT-4 現場 Windows、真實 Google Drive、LINE 及不同 DPI 另驗。
+
+## Windows 本機重新打包（2026-12-25）
+
+- [x] PACK-LOCAL 使用指定工作樹的未發布 v1.14.0，先核對版本與 Node 24，再用隔離資料執行 packaging/build.ps1。驗收 npm ci、lint、Vitest、TypeScript／Vite、Ruff、pytest、打包後 EXE self-test、繁中安裝精靈、免安裝與安裝版更新及失敗復原 E2E。核對本輪產物與 SHA-256，更新交接快照。保留既有未提交工作，不改功能、不升版、不推送或發布，不操作現場資料。
+- 建置當時使用 Node 24.24.0、npm 11.12.1。建置前版本檢查通過，回填文件後工具版號一度被誤認為產品版本，已加註建置時點。隔離 FIRELENS_DATA_DIR 執行 pwsh -NoProfile -File packaging/build.ps1，退出碼 0（docs/pack-local.log、docs/pack-local.exit）。npm ci、lint、Vitest 42 檔 239 項、TypeScript／Vite、Ruff format --check 104 檔及 check、pytest 341 項通過，1 則既有 Starlette TestClient 棄用警告。EXE 隔離自測、繁中 Setup、portable／installer 更新 READY／HEALTHY、回復與 7 種故障注入通過。核對內嵌程式版號、3 份前端檔、更新器及其雜湊、安裝包版號與產物時間均相符。
+- 本次 EXE SHA-256 為 BB8DF4035B82E6FED94F55B78A20FF1B7C099690E643B671FAED552706B9DF51，Setup 為 7E5D8C56A929A768BA4A9D16C6B32D64123502274797DA272340F49E36C8CD8A。已同步 HANDOFF.md，AGENTS.md 長期規則無變動。未變更產品程式，無升版、推送或發布，現場驗收仍另列。
+
+## 交接文件核對（2026-12-25，純文件）
+
+- [x] DOC-HANDOFF 核對指定工作樹、對話、原規則、進度、程式與本機驗收證據，新增 HANDOFF.md 及 SPEC.md。列明未提交檔、排錯、接手停點、定案與待確認事項。列出原文件調整建議，不代勾原待辦。驗收檔名、路徑、版本、關鍵數字及 Markdown，執行版本一致性與差異檢查。不改產品、不發版。
+- 驗收紀錄：本輪以隔離資料重跑 HANDOFF 第 5 節的 pytest 7 檔 45 通過、1 則既有 Starlette 棄用警告，Node 24 執行 Vitest 5 檔 28 通過。已核對兩份新檔的路徑、API、Markdown、PowerShell 語法、工作樹及既有兩項產物 SHA-256，版本一致性與 git diff --check 通過。AGENTS 原文與既有 TASKS 內容不變，建議見 HANDOFF 第 6 節。本輪未重跑全套、重建或發布。
+
+## M20 不同設備使用同一張照片（2026-12-25，併入未發布的 v1.14.0）
+
+- [x] NOTE-1 在重複群組上方醒目提示「不同設備使用同一張照片」，列出待核對的類別、設備編號與槽位，提示人工確認。適用滅火器、燈具、水帶及動態類別。依既有 SHA-256 群組與類別、編號判斷，同資料夾、同類同編號跨月或僅尾端括號備註不同不誤報，跨類同號須區分。排除已允許的指定配對，混合群組保留其他提醒。不新增磁碟讀取、掃描或寫入，不自動推斷哪一張錯誤。
+- [x] NOTE-2 Vitest 覆蓋不同類別、同號、不同槽位、混合、部分與全部允許及撤銷。隔離合成畫面驗證明暗及窄視窗，執行版本、Ruff、pytest、Vitest、TS／Vite、Graphify、Windows EXE／繁中 Setup、自測及更新 E2E。同步 AGENTS、README 及 TASKS，保留本工作樹 M20 變更，不發布。
+- [ ] NOTE-3 其他電腦、真實 Drive 和現場照片的人工核對另驗。
+
+### 跨設備照片提示驗收（2026-12-25）
+
+- 在指定工作樹 3772de3 保留原有 M20 未提交內容，另一工作樹 15796e4 唯讀。沿用同批未發布版本。DuplicatePhotoPanel 與 styles.css 只依目前重複群組計算待核對來源，顯示最多四張的類別、設備及槽位或檔名，不變更照片、API、掃描或共用資料。同步 AGENTS 及 README。
+- m20.test.tsx 新增 6 項測試，實作前 6 失敗、原有 4 通過。實作後 npm run test -- --run src/m20.test.tsx src/duplicateCompare.test.tsx src/duplicateDetection.test.tsx 共 22 項通過。Edge 合成畫面確認亮色、深色及窄卡片文字可換行，345 px 內容無水平溢出。隔離 FastAPI、SQLite、6 張合成照片及 Windows WebView2 驗證滅火器、燈具、水帶各 1 組提示。允許其中一組後 3 組降為 2 組，撤銷後回到 3 組。
+- packaging/build.ps1 退出碼 0，版本檢查、npm lint、Vitest 42 檔 239 項、TypeScript／Vite、Ruff check 及 format --check 102 檔、pytest -q 341 項通過（1 則 Starlette TestClient 棄用警告）。Graphify 重建 1,488 節點、3,770 邊，確認 graph.json 及 GRAPH_REPORT.md 已更新。
+- Windows EXE 隔離自測、繁中 Setup、portable 與 installer 更新 E2E、READY／HEALTHY、rollback 和故障注入通過。EXE SHA-256 為 4B0CDE5BF32B11996E9C190567B84B56429829D120406346AE28D9BB81497837，Setup 為 B9D7295BEFB081B53890DE0893FD74A07D96B5D8799A20958DB20C5CB5C6B372。未推送或發布。
+
+## M20 資料樹資料夾操作及空節點修正（2026-12-25，併入未發布的 v1.14.0）
+
+- [x] TREE-1 先用隔離 SQLite 與合成目錄重現建立空年份、月份／批次、棟別或設備後從檔案總管刪除、重掃或重啟仍顯示的問題。連線成功掃描時同步目前來源的登記目錄，避免空棟別誤判為設備，離線、未能確認、取消、其他來源與排除目錄的紀錄不誤清，保留真正存在的空資料夾。
+- [x] TREE-2 年份、月份／批次、棟別提供同層改名及僅空資料夾刪除。後端預覽範圍與執行時重驗，拒絕路徑越界、虛擬節點、離線、排除、連結、雲端佔位、待同步、掃描中及撞名。保留子設備 ID、照片、異常及索引對應，交易失敗回復並記錄稽核。設備沿用既有更名與輸入名稱確認刪除，防止選錯、誤刪未列出資料。
+- [x] TREE-2a 驗證由新增設備直接建立完整路徑、未另登記年份時，刪除最後棟別與月份仍保留磁碟存在的空年份。涵蓋既有登記缺年份、跨來源、排除、待同步與路徑阻擋。
+- [x] TREE-3 左樹四層於＋或張數旁新增可鍵盤操作的小型編輯／刪除圖示，不誤觸選取或收合。顯示完整目標與確認、錯誤回饋，成功即刷新、保留無關選取及展開狀態，切換來源防過期。合成測試覆蓋 API、磁碟與資料庫一致性、取消、衝突、跨來源與元件操作。
+- [x] TREE-4 同步 AGENTS、README、TASKS，執行 pytest、Vitest、Ruff、TS／Vite、版本、合成畫面與 WebView2、Graphify、Windows EXE 及繁中 Setup、自測與更新 E2E。只修改指定工作樹並保留 M20 既有未提交工作，不發布，不操作真實照片。
+- [ ] TREE-5 其他電腦原安裝環境、真實 Google Drive 及現場資料另行人工驗收。
+
+### 資料樹驗收紀錄（2026-12-25）
+
+- 先用合成目錄與 SQLite 重現。初測 3 項中 2 項失敗，外部刪除後空棟別登記殘留，刪除最後設備後又將空棟別誤列為設備。另重現舊登記缺年份時移除最後月份會隱藏仍存在的年份。修正登記核對、祖先補登及掃描分類，保留離線 API 既有錯誤碼。uv run --locked pytest -q tests/test_tree_folders.py 共 10 項通過，含重新開啟資料庫、異常與照片路徑、失敗回復和安全阻擋。
+- 前端 treeFolders.test.tsx 兩項通過。以隔離資料啟動亮暗畫面檢視按鈕位置，Windows WebView2 驗證設備改名、輸入名稱刪除、保留另一台已選設備、棟別更名預覽（5 台、15 張）、取消及確認刪除空棟別、拒刪非空年份。模擬總管刪除後按重新掃描，殘留列消失。再改月份與年份，重新載入確認照片仍在且已刪除項目未回來。
+- packaging/build.ps1 退出碼 0。版本檢查通過，沿用本輪未發布版本。Ruff check 及 format --check（102 檔）通過，pytest 341 通過、1 則 TestClient 警告，Vitest 42 檔 233 通過，npm lint、TypeScript 與 Vite build 通過。Graphify 重建並核對 graph.json 與 GRAPH_REPORT.md。已同步 AGENTS、README 與 TASKS。
+- Windows EXE 隔離 self-test、繁中安裝包建置及打包後更新 E2E（portable、installer、READY／HEALTHY、rollback、故障注入）通過。本機 EXE SHA-256 為 A974D828ECFB4B3C48B535EEEECA5BCA770D55D6037E8F45C9378D8C419C3BFE，Setup 為 109955E5F8230C1E241AA83376E7D7A639073945D35AA11BEECF84E667ACF98A。未推送或發布，未在其他電腦、實際 Drive 或現場照片驗收。
+
+## M20 獨立重複照片主分頁與掃描建議（2026-12-25，併入未發布的 v1.14.0）
+
+- [x] DUP-1 主導覽在照片品質檢查與設定間新增重複照片，移除品質內兩個子頁按鈕。兩頁各自按需掛載、保留來源與查詢／分頁／捲動及比對，待貼引導直達正確來源（歷史啟動引導改見 DIRECT-1），保留取消、返回重試、避免舊回應。更新舊導覽測試與文字。
+- [x] DUP-2 精簡操作區、四項統計（待確認按完整篩選結果仍有未確認配對的群組數）、快速篩選全部／待確認／同資料夾／不同資料夾／混合／已允許，保留匯出、例外與比對。每來源依有效指紋建議模式，首次或全失效完整，有可沿用含部分／取消後增量，可改選，完整需確認。只在手動開始後掃描。
+- [x] DUP-3 重現一般索引中啟動重複掃描衝突。使用者按下後可取消排隊，僅同來源一般索引成功才接續，不重複索引、不併發，取消或失敗不續跑。區分等待、索引、比對、完成、失敗、取消，顯示即時總數、完成、剩餘、新計算、沿用、未檢查與有足夠樣本時的預估時間。掃描中隱藏舊警告，結束刷新統計和建議。
+- [x] DUP-4 合成 pytest、Vitest 覆蓋上述流程和回歸，驗證明暗及窄視窗、隔離畫面、版本、Ruff、全套測試、TS／Vite、Graphify、Windows EXE／繁中 Setup、自測及更新 E2E，同步 AGENTS／README／TASKS。保留現有 M20 工作，不發布、不寫現場資料。
+- [ ] DUP-5 真實 LINE、Drive、現場照片庫及桌面人工驗收另列。
+
+### 獨立重複照片分頁驗收紀錄（2026-12-25）
+
+- 保留指定工作樹 3772de3 上的既有 M20 未提交功能。沿用同批未發布的開發版，未提交、推送、打標籤或發布。同步 AGENTS.md 及 README.md。以下舊階段有關品質子分頁與固定增量預設的歷史記錄，由本節獨立分頁及依來源建議模式取代。
+- 新增 DuplicatePhotoView.tsx 與 test_duplicate_queue.py。修正前先重現一般索引中按開始直接進入 indexing，預期應為 queued。修正後排隊成功、取消排隊、原索引取消或失敗、部分指紋續掃與全部失效等 5 項測試通過。前端初跑兩項仍斷言舊子分頁，已改驗主導覽與獨立保活。新增測試發現一般索引進行時隱藏指紋提示，已讓排隊及建議同時可見並重測。
+- 隔離的 Orca 合成畫面驗證亮暗主題。新來源手動確認完整掃描 2 張，接著預選增量，再掃新計算 0、沿用 2。另一來源一般索引期間手動排隊，畫面顯示等待，接續完成 2,925 張、沿用 2,925 張，135 組待確認、90 台、270 張重複照片。另測取消排隊，顯示已取消。沒有操作現場資料。
+- 隔離 WebView2 自動化驗證第 2 頁、#21 跨到 #20、雙照片標示、大圖與 Esc 逐層關閉。隱藏視窗測試未發出 scroll 事件，記錄到捲動還原失敗。改以可見 WebView2 實際觸發事件後，同一測試通過，切換品質頁再返回仍在第 2 頁、捲動 480 px。1366 px 與 746 px 均無水平溢出，比對分別並排及上下排列。現場人工驗收仍保留 DUP-5。
+- packaging/build.ps1 退出碼 0。npm run lint、npm run test -- --run（41 檔 231 項）、npm run build（TypeScript／Vite）、uv run --locked pytest -q（331 項，1 則 Starlette TestClient 棄用警告）、Ruff check／format --check（100 檔）及 packaging/check_version_consistency.py 均通過。Graphify _rebuild_code 更新 graph.json 與 GRAPH_REPORT.md，共 1,454 個節點、3,680 條邊、89 個社群。
+- 已建置 Windows EXE、繁中 Setup。隔離 self-test、portable 與 installer 真實更新 E2E、READY／HEALTHY、rollback 與 7 項故障注入通過。EXE SHA-256 為 D39D01C700658E15E27E9849194B24E30091A3402FB55256093E06C1922F0909，Setup 為 C938A5CA9310AE4EE425030766AA1B2D0A7BF87527AC49CB02F50B3834B6581B。
+
+## M20 重複圖片設備比對視窗（2026-12-25，方案 B，併入尚未發布的 v1.14.0）
+
+- [x] CMP-1 重複圖片卡片改「查看設備照片」，留在原頁的大型模態視窗。同設備單欄、跨設備左右完整槽位、三台以上左固定右可切換。標出重複、可開資料夾、共用大圖縮放平移、Esc 逐層關閉，保留清單頁碼、篩選、捲動與焦點。只按需載入，防過期回應。
+- [x] CMP-2 支援上一組／下一組跨頁、指定兩張跨資料夾共用及撤銷，換圖、貼上、刪除。明確目標與預覽確認，沿用現有 API、安全檢查、重複提示、離線與掃描限制，防過期來源及重入。成功刷新設備和清單，未解決留組、解決後定位下一待確認，失敗不誤報。不得更動一般品質頁與貼上引導的跳轉。
+- [x] CMP-3 新增自動測試涵蓋分組、切換、分頁、例外、預覽、寫入／取消／重複／過期與關閉。隔離合成資料驗證畫面，執行全套 pytest、Vitest、Ruff、TS／Vite、版本、Graphify、Windows EXE／Setup、自測及更新 E2E，更新 AGENTS、README、TASKS。不推送或發版，不操作正式資料。
+- [x] CMP-3a 合成畫面查到共用樣式覆蓋比對／貼圖兩層 z-index（皆 50）。明確固定疊放順序、調整常用視窗縮圖高度，重複警告重新聚焦取消，補測警告預設焦點、撤銷、貼上成功與掃描阻擋，檢查實際建置畫面。
+- [ ] CMP-4 真實 WebView2、LINE、Drive、現場照片與多機操作另待人工驗收。
+
+### 設備比對驗收紀錄（2026-12-25）
+
+- 使用指定工作樹 3772de3 上的 M20 未提交來源，保留既有異常資料夾、共用例外與分頁改善。另一工作樹 15796e4 與較舊未提交內容只讀。一般品質頁及貼上來源導覽維持原行為。
+- 新增 DuplicateCompare.tsx、duplicateCompare.css、duplicateCompare.test.tsx、test_duplicate_compare.py。pytest 比對、分頁及配對 8 項通過，涵蓋目標換圖與刪除、重複提示、變更與掃描阻擋、路徑與版本核對，含同大小及時間但內容變更。前端測試初跑遇到測試輔助程式選中背景取消按鈕及 Element 型別問題，限定作用中視窗後重跑 3 檔 29 項通過。檢驗單欄、三台、跨頁、過期回應、確認與取消、換圖重複、指定例外及撤銷、模擬桌面剪貼簿與掃描。
+- Orca 合成 135 組從第 2 頁開啟 #21，回 #20 核准例外自動前進，返回撤銷。確認刪除一張合成重複照片後剩 134 組，顯示原下一個群組，關閉仍在第 2 頁、捲動位置相同。模擬瀏覽器貼圖先預覽再儲存，第二次貼相同圖片明示未儲存、預設焦點取消，能放大既有原圖，取消後兩設備各 4、3 張。比對、貼圖與大圖層級實測 90、105、120。隔離隱藏 WebView2 自動驗證使用右側按鈕開啟後設備在左側，1366 px 並排、746 px 上下排列，無橫向溢出，兩張重複標示，跨頁後 Esc 逐層關閉並返回原按鈕。未接觸正式資料，現場人工測試仍列 CMP-4。
+- packaging/build.ps1 結束碼 0。npm ci、lint、Vitest 41 檔 229 項、TypeScript／Vite、版本一致性、Ruff check 與 format --check 99 檔、pytest -q 326 項皆通過（1 則 Starlette/httpx 棄用警告）。Graphify 重建 1,445 nodes、3,670 edges、88 communities，確認圖與報告已更新。Windows EXE、隔離 self-test、繁中 Setup、免安裝與安裝版更新 E2E、READY／HEALTHY、rollback 及 7 種故障注入通過。EXE SHA-256 為 2E8BA8B41738FC169F903DAF88C9129545F01D07A02BBE63FB10502FDAC9F3B8，Setup 為 8502B9ED8412324B75D891DEC594C3D64F515D88268B6F1F030D5EFE23EDA789。僅本機開發版。
+
+## M20 分頁效能修正（2026-12-23，併入尚未發布的 v1.14.0）
+
+- [x] PG-1 以隔離合成 SQLite 重現 2,925 張、135 組、每頁 20 組的翻頁延遲，記錄修改前後第二頁耗時與原圖檢查次數。清單／篩選／匯出僅查 SQLite，禁止逐張 lstat、resolve、hash 或讀原圖。排除設定、root、有效指紋、待查與雲端計數、例外、排序、分頁、完整匯出均須正確。合成清單查詢目標低於 300 ms。
+- [x] PG-2 翻頁保留舊頁至成功切換，顯示載入與實際頁碼，避免連點、失敗、過期回應或跨來源混用；顯示最近成功重複掃描時間與外部變更須重掃提醒。縮圖只按需載入並重用快取。配對僅核對指定兩張，開圖時檢查所選照片，貼上及手動掃描仍維持既有安全檢查。加入 pytest／Vitest 驗證。
+- [x] PG-3 同步 AGENTS、README、TASKS，執行版本、Ruff、pytest、Vitest、TS／Vite、Graphify、隔離頁面操作、Windows EXE／繁中 Setup、自測與更新 E2E。本輪不推送，不發布，不改現場資料。
+- [x] PG-2a 首次整體 pytest 322 通過、1 失敗。修正預覽越界路徑誤顯示無快取的回歸。原圖與縮圖端點須先拒絕越界路徑並回報 HTTP 400「超出」，不得讀取快取或原圖。保留離線合法縮圖，擴充 test_preview_blocks_relative_path_escape，重跑相關與完整驗證。
+- [ ] PG-4 真實 Windows WebView2、現場照片庫及 Drive 翻頁速度由人工另驗，合成數據不得代替實測。
+
+### 分頁驗收紀錄（2026-12-24）
+
+- 先用 tests/test_duplicate_paging.py 重現舊清單走訪來源的失敗。同一套隔離 SQLite 與合成 JPEG 共 975 台、2,925 張、135 組。以 perf_counter 量測 grouped(offset=20, limit=20) 各 5 次，中位數由 1,130.35 ms 降至 13.71 ms，每頁 _safe_stat 呼叫由 2,925 降至 0。最終七頁各跑 5 次，查詢中位數落在 8.9～11.0 ms。輸出保留全組成員、配對和統計，縮圖另外按需請求。
+- Orca 隔離頁面實際點選第 1～7 頁，確認第 21 組起始、末頁 121～135 共 15 組與下一頁停用。首次末頁點擊到 DOM 更新 359 ms、再經兩次動畫幀共 1,129 ms，另三次末頁重測分別 96、95、96 ms（含兩幀），未判定首次較慢原因。從末頁搜尋 PG-0000 回第 1 頁共 3 組，手動增量沿用 2,925 張，顯示最近完成時間。另以隔離隱藏 pywebview Edge Chromium 程式點擊第 2～7 頁，DOM 更新各 32、30、33、35、32、33 ms，不含縮圖完全載入與實際繪製，不代替 PG-4。
+- 修正越界訊息後，uv run --locked pytest 指定原圖／縮圖越界、分頁和離線快取共 10 項通過。packaging/build.ps1 重跑成功，pytest -q 323 通過、0 失敗、1 項 Starlette/httpx 棄用警告，Ruff check 與 format --check 98 檔通過，npm lint、Vitest 40 檔 221 項、TS／Vite、版本一致性通過。Graphify 重建 1,420 nodes、3,626 edges、88 communities，確認兩個本機產物已更新。
+- Windows EXE、隔離 --self-test、繁中 Setup、portable 及安裝版更新 E2E、READY／HEALTHY、rollback 與七項故障注入通過。EXE SHA-256 為 6F360C4E3F86B385D4AA73E4F828DD87F0A8C642D4BB9C71768D85E0633E5AC5，Setup 為 EFBDE7BF17E51F13B711CF2DD42303F9ED60B935746F24A7E113E93618D161B7。僅本機驗證，未發布。
+
+## M20 異常資料夾、條件槽位與重複照片定位（2026-12-23）
+
+使用者定案 ①A 保留原始檔名、未對應照片人工歸位，②B 建立與更名可同步異常，外部掃描只提示確認，③A 維持單選。本輪只做本機開發與驗證，不發布。
+
+- [x] M20-1 先以測試重現同頁查看重複照片未切換。列出全部來源位置與縮圖、大圖、跳到設備展開資料樹並標出照片、返回原設備保留待貼圖；測試同頁、多筆、取消、過期及不誤存。
+- [x] M20-2 滅火器建立／更名提供無異常或單選分類、即時名稱與槽位預覽，確認後同步設備異常統計；外部資料夾掃描不改統計，提供比對與確認入口。驗證現有備註、衝突、清除、異常統計與檔名不變。
+- [x] M20-3 設定頁可新增、修改、停用、排序條件槽位，滅火器失壓、錶壞、外觀毀損、油漆脫落、瓶身超過十年預設前／中／完成。只比對完整半形或全形尾註，其他保留原規則。測試掃描、建立、更名、設定重建、未對應、照片牆、匯入／歸槽、清冊、缺照、品質、整理、統計與匯出一致，原圖唯讀。
+- [x] M20-4 品質重複圖片標示相同資料夾、不同資料夾、混合情況與數量。定案只允許不同資料夾指定照片配對（同 root、兩個相對路徑與相同 SHA-256），品質清單可標示已允許、篩選、撤銷；同資料夾、第三處、換圖或換路徑不套用，所有貼圖照常提醒。驗證 API、篩選／分頁／匯出、跨 root、持久化與撤銷、前端操作。
+- [x] M20-5 相容新增功能升 MINOR 至 v1.14.0，更新 AGENTS／README，隔離合成資料執行 pytest、Ruff、Vitest、TS／Vite、版本、畫面、Graphify、Windows EXE／Setup、自測與更新 E2E。
+- [ ] M20-6 實機 WebView2、LINE、Drive 及雙機同步人工驗收另列，合成資料不代替現場。
+- [x] M20-7 本輪全套 pytest 首跑 316 通過、2 失敗，M17 舊預期與已定案條件槽位衝突。更新失壓完整照片及壓力錶故障舊照片缺照斷言，另驗證一般尾註保留原槽位。合成畫面重現深色新增表單淺底白字，修正可讀性並測試建檔選擇、規則、配對與過期來源保護，重跑完整檢查。
+- [x] M20-8 聯動複核：清冊缺照篩選需涵蓋條件槽位；已開啟的統計頁於異常登記後重讀數字但保留篩選。確認不同根目錄或新舊照片不會誤存，舊資料庫首次開啟依條件重判既有索引，既有分類、資料庫與原圖保留。測試篩選、舊索引及狀態保護。
+- [x] M20-9 合成頁實測跳轉返回時，系統深色下樹節點與重複比較卡文字對比不足，異常下拉同時顯示十年／10年。調整配色、合併同義選項但保留原統計名稱；複核大圖、來源與返回操作及不誤存。
+
+**本機驗收（2026-12-23）**
+
+- 前端先以 Vitest 重現同頁點選後仍查詢設備 1 而非 2。修正後 m20.test.tsx 四案通過，含過期來源、返回與取消、異常選擇／清除、條件順序及限跨資料夾共用。後端 test_m20_folders.py 與 test_m20_pairs.py 共 12 案，涵蓋舊索引、正常與條件式命名、外部確認、停用、檔案不變、配對隔離、第三處、重新掃描、換圖、撤銷及貼上防護。另用隔離合成腳本驗證人工歸槽、移動預覽、整理建議、品質 CSV／XLSX、離線入列。
+- Orca Chromium 合成資料驗證建立十年異常，沿用「瓶身超過10年」分類，外部失壓資料夾經確認才登記。兩分類各 1 台。停用失壓規則後兩張未對應，恢復後前／中正確歸位，清冊可篩缺前、缺中。混合群組指定兩張共用，重載後可篩選與撤銷；貼入仍列 3 處，可定位資料樹與橘框，返回仍為原設備及槽位，取消未寫入。10 張基準合成照片 SHA-256 與 mtime 全數相同，另 2 張合成重複圖仍在，SQLite quick_check 為 ok。
+- powershell -NoProfile -ExecutionPolicy Bypass -File packaging/build.ps1 最終 exit 0（本機 docs/m20-windows-build.log 與 .exit）。Node 24，npm ci、TypeScript、Vitest **220 通過／40 檔**、Vite、版本一致性、Ruff check 與 format --check **97 檔**、pytest -q **320 通過**（67.21 秒，1 則既有 Starlette httpx 棄用警告）。Windows EXE、繁中 Inno Setup、隔離 EXE self-test、免安裝與安裝版 READY／HEALTHY、回復及 7 種故障注入 E2E 通過。Graphify 重建 **1408 nodes／3606 edges／88 communities**，兩項圖檔均已更新且不提交。
+- 本機 SHA-256：EXE `0B7AD4513C39DA9BA8F59F4E45BE6D5A8AF96C279ABC77574AD78C76E3907CBB`，Setup `67AE5F60A15D6D07441F93E4E5A9D2BE35424608355A24B3322E30DB69CAF260`。本機封裝無 GitHub 正式發布，M20-6 保留人工驗收。
+
+## Codex 專案指令載入上限（2026-12-23）
+
+- [x] DOC-LIMIT 修正 32 KiB 上限截斷 AGENTS.md 的問題。僅在專案 .codex/config.toml 設定 project_doc_max_bytes = 131072，保留全域設定、專案規則與產品版本。以 codex debug prompt-input 驗證，修改前缺少末段，修改後全文與末段比對均通過，合併指令共 69,937 位元組。git diff --check 通過。
+
 ## 正式 GitHub Release v1.13.0（2026-11-22）
 
 使用者已明確要求「推 github 及 Releases」，本輪授權推送目前已驗證的啟動掃描引導、定點滾輪縮放與左鍵平移，建立正式版本 Tag 並由既有 Windows Actions 建置、簽章及發布。此授權取代前兩輪當時「僅本機／不推送／不發布」限制；不改寫歷史 Tag／Release、原始目錄或現場資料。
 
 - [x] R13-01 核對遠端 main／目前 HEAD、Tag／Release 未存在、版本、已提交繁中更新說明、既有 Actions 與簽章 Secret 名稱；讀回本機最終封裝 exit 0、檢查來源差異無現場資料／實際機器路徑／秘密。沿用目前已驗證 MINOR，不另升版，不讀取私鑰。
-- [x] R13-02 先提交正式繁中 Notes 與發版施工紀錄，版本／Notes 閘門通過後以非強制 fast-forward 推送 origin/main，建立 annotated v1.13.0 並驗證 Tag 所指提交與文件再推送；不更動其他本機工作樹。
+- [x] R13-02 當時先提交正式繁中 Notes 與發版施工紀錄，版本／Notes 閘門通過後以非強制 fast-forward 推送 origin/main，建立 annotated v1.13.0 並驗證 Tag 所指提交與文件再推送；不更動其他本機工作樹。
 - [x] R13-03 真實 GitHub Windows runner 已完成全套測試／EXE／Setup／self-test／更新器 E2E、SHA256SUMS、Ed25519 manifest 簽章、Notes 與五項資產發布，Run URL 與實際結果如下。
 - [x] R13-04 已回讀正式 Latest Release 狀態、繁中說明與 Tag commit，下載五項正式資產核對 GitHub digest／大小、SHA256SUMS 與產品內建公鑰驗章；同步 README／TASKS 並核對 AGENTS 長期規則，正式資產雜湊如下。人工 WebView2／Drive／LINE／DPI 矩陣保留未驗收狀態。
 
 **正式發布與下載驗證（2026-11-22）**：Run <https://github.com/kobojp/FireLens/actions/runs/44998736851> 為 completed／success，headSha=`774e23ddf12dd54660d3d71ef7fc1f4655d4819b`，與 peeled Tag 相同。<https://github.com/kobojp/FireLens/releases/tag/v1.13.0> 已於 `2026-11-22T07:38:25Z` 公開發布，latest API 指向本版，非 Draft／非 Prerelease。Release 描述正規化換行後與已提交的 `docs/releases/v1.13.0.md` 完全相同。五項資產名稱／uploaded 狀態／大小與實際下載 SHA256 均吻合 GitHub digest；已通過產品內建公鑰 Ed25519 驗章、manifest 版本／檔名／EXE 大小與 hash、兩項安裝資產 SHA256SUMS。正式 portable SHA256=`94ef0e554e967559193ebc4ac2533c7fb6d2fbc17b9eb8686cccf3f1bb69b9ad`，Setup SHA256=`c65caafacbf2aa9187eb310d4ea4ac43c966369904d47cc399a57248c3bd9e0d`。雲端下載以本段為準，本機先前 dist 是不同建置環境的產物。
 
-CI 實際完成 Vitest **216 passed／39 files**、pytest **307 passed**（107.63 秒，2 warnings）、Ruff check／format **95 files**、TypeScript／Vite、版本／已提交 Notes 閘門、Windows EXE／繁中 Setup、隔離 self-test、portable／installer READY／HEALTHY、rollback 及 7 種故障注入、簽章與發布前資產驗證。pytest 警告為既有 Starlette httpx 棄用及版本測試子程序 stdout 在 runner cp1252 的中文解碼 reader-thread warning；獨立版本閘門與子程序 exit 0，不偽稱無警告，留後續 CI 維護。Actions 另有既有 action Node runtime 棄用提示。正式下載的 EXE 經 SHA256／驗章後，另在新建 Temp FIRELENS_DATA_DIR 執行自我測試，實際 exit **0**，未啟動正式資料庫。日誌／API／下載檔／self-test exit 留在 ignored docs/release-v1.13.0-*。
+歷史紀錄：CI 實際完成 Vitest **216 passed／39 files**、pytest **307 passed**（107.63 秒，2 warnings）、Ruff check／format **95 files**、TypeScript／Vite、版本／已提交 Notes 閘門、Windows EXE／繁中 Setup、隔離 self-test、portable／installer READY／HEALTHY、rollback 及 7 種故障注入、簽章與發布前資產驗證。pytest 警告為既有 Starlette httpx 棄用及版本測試子程序 stdout 在 runner cp1252 的中文解碼 reader-thread warning；獨立版本閘門與子程序 exit 0，不偽稱無警告，留後續 CI 維護。Actions 另有既有 action Node runtime 棄用提示。正式下載的 EXE 經 SHA256／驗章後，另在新建 Temp FIRELENS_DATA_DIR 執行自我測試，實際 exit **0**，未啟動正式資料庫。日誌／API／下載檔／self-test exit 留在 ignored docs/release-v1.13.0-*。
 
 AGENTS 長期發版與安全規則已核對，本輪無規則變更，無須重寫；README／TASKS 已同步正式狀態。既有 P-04／U-06 與其他 WebView2、真實 Drive／LINE／不同 DPI 人工矩陣保持未完成。Tag 與 Release 資產維持不變，後續僅提交推送發布紀錄與 README。
 
@@ -40,7 +204,7 @@ AGENTS 長期發版與安全規則已核對，本輪無規則變更，無須重�
 使用者要求將貼圖前的指紋不足提醒提前，並讓大圖預覽以滑鼠位置為中心用滾輪縮放。本輪使用 MINOR v1.13.0 開發版；先完成本機程式、測試與封裝，本輪不自動發布新 Tag／Release、不修改歷史正式資產。
 
 - [x] U-01 增加 root 級 SQLite-only 指紋就緒查詢，回傳總張數／待補指紋／雲端佔位與重複掃描狀態，共用 root 排除規則；不 lstat／hash／讀原圖／下載雲端檔、不改 DB。合成 SQLite／API 測試涵蓋完整、缺失／舊版／mtime 不符、空庫、佔位、跨 root／排除及查詢無寫入與磁碟讀取。
-- [x] U-02 啟動一般索引掃描完成後主動查就緒狀態；若本次啟動因設定或最短間隔不掃描，也在既有索引載入後檢查。正常連線、有本機照片缺指紋時，同一 root 每執行階段最多提醒一次，提供「稍後再說／前往重複掃描」，後者切換正確 root 至品質檢查的重複圖片並高亮手動掃描入口；不自動開始重複掃描。取消／失敗／離線、空庫、已完整、正在重複掃描不提示；切 root、卸載或過期回應不得跳錯 root，不搶正在貼圖／其他確認操作。保留原貼圖 File 與 409 引導，完成／取消導覽可返回照片牆，不虛稱已儲存。前端 DOM 測試覆蓋啟動完成／略過、連續刷新只提醒一次、取消／失敗／離線、root 切換與 stale response、導覽不啟動掃描／不寫入。
+- [x] U-02（歷史，啟動跳頁已由 DIRECT-1 取代）啟動一般索引掃描完成後主動查就緒狀態；若本次啟動因設定或最短間隔不掃描，也在既有索引載入後檢查。正常連線、有本機照片缺指紋時，同一 root 每執行階段最多提醒一次，提供「稍後再說／前往重複掃描」，後者切換正確 root 至「重複照片」主分頁並高亮手動掃描入口；不自動開始重複掃描。取消／失敗／離線、空庫、已完整、正在重複掃描不提示；切 root、卸載或過期回應不得跳錯 root，不搶正在貼圖／其他確認操作。保留原貼圖 File 與 409 引導，完成／取消導覽可返回照片牆，不虛稱已儲存。前端 DOM 測試覆蓋啟動完成／略過、連續刷新只提醒一次、取消／失敗／離線、root 切換與 stale response、導覽不啟動掃描／不寫入。
 - [x] U-03 共用 InspectorImageViewer 支援普通滾輪向上放大、向下縮小，範圍沿用 50%～400%，滑鼠下的圖片像素縮放後保持同一視窗位置（邊界允許捲動夾限）；橫向滾輪仍捲動，不觸發整頁縮放。採圖片實際 fit 尺寸為 100% 基準，避免現有 100%→110% 尺寸跳躍；滑桿仍可操作、切換圖片／重新開啟回到 100% 並清空捲動。前端 DOM／幾何測試驗證游標錨點、縮放上下限／縮小、不同圖片比例、載入／切圖／卸載與方向鍵／Escape，相同元件涵蓋照片牆、品質與重複清單，不修改原圖。
 - [x] U-02a 實際畫面發現共用確認視窗次要按鈕在暗色模式繼承白字但使用白底，使新提示「稍後再說」難以辨識；先記錄再修正該按鈕前景／背景，在真正 Chromium 以 computed style 自動驗證對比至少 4.5:1、取消與焦點仍可用。首輪封裝不含此修正，不作最終交付，需以修正後來源重新封裝及驗收。
 - [x] U-04 同步 MINOR 版本來源、TASKS／AGENTS／README 與新版本更新說明；執行 Ruff check／format、pytest、Vitest、TypeScript／Vite、版本一致性與 Graphify。歷史 Release 文件與已發布資產保留原版本；只標記實際驗證完成項。
@@ -166,7 +330,7 @@ WebView2 隔離啟動已看到：版本與 schema 正常、2 個合成 root、�
 
 **啟動修復最終封裝紀錄**：`docs/launch-fix-windows-build-final.log` 實際到達 `Build OK`；該次 pytest **258 passed**、Vitest **121 passed／26 files**、Ruff check／format **86 files**、TypeScript／Vite、版本一致性、npm audit **0 vulnerabilities**、PyInstaller、繁中 Setup、EXE self-test 與 portable／installer／READY／HEALTHY／rollback／故障注入更新器 E2E 全通過。Graphify 最終 **1,208 nodes／3,182 edges／76 communities**。目前 EXE SHA256 `0BF3CE18533528A4E53AFAB18FEE2F48DE7A943DD5809091156AABE107566AD0`、Setup SHA256 `BB81F6F0EEADB390B593A4232D7447EDBE4B1717FD6FBE3DC2B1045981A949D6`。包內不含 A-K～A-S 尚未整併功能，不將「可打包／測試通過」當成完整最新版驗收。
 
-狀態：目前版本 v1.13.0（啟動重複掃描引導、定點滾輪縮放與左鍵平移已正式發布，Actions、正式下載簽章／雜湊與隔離 EXE 自我測試通過）；最近正式 Release 為 v1.13.0，連結及證據見頂部 R13。實機、雙機及現場品質校準維持各自驗收狀態。
+狀態：目前版本 v1.14.0（本機建置與自動測試通過，未發布）；最近正式 Release 為 v1.13.0，連結及證據見 R13。
 
 ## 本輪施工：完成待辦（2026-11-14，使用者已要求「請完成TASKS任務」）
 
@@ -350,8 +514,8 @@ M15 歷史開發版本：v1.6.1（PATCH，修正線上更新器實機失敗）�
 
 **修正前問題／目標**：原本「照片品質檢查 → 重複圖片」的預覽採小型白底 `prompt-dialog quality-preview`，與照片牆深色大圖可縮放預覽不一致，難以辨識瓶身標籤；也缺乏上一張／下一張連續檢視。貼上照片遇到 `photo_fingerprint` 索引不完整時，後端雖透過 HTTP 409 拒絕未經驗證的寫入，前端卻只顯示一般錯誤，使用者不知道需要前往「照片品質檢查 → 重複圖片 → 開始重複掃描」。本任務明確改善可發現性及操作效率，**不把手動掃描變成貼上時自動全庫掃描、不跳過跨設備重複安全檢查**。
 
-- [x] **統一大圖檢視器**：在照片品質檢查的「品質圖片」與「重複圖片」清單，改用可共用的照片牆風格全螢幕深色 Modal（依視窗高度自適應），預設按 contain 顯示完整原圖、可調百分比縮放與捲動查看細節；上方顯示照片名稱及工具列，提供上一張／下一張按鈕、目前序號及關閉；支援鍵盤 ← →、Escape、合理的焦點管理／背景禁止捲動、窄視窗與深色／淺色主題可讀。上下張僅在**目前已載入清單**中依可見順序切換，不跨頁私自拉取所有原圖，也不修改圖片。保留設備編碼、槽位、相對路徑、原因及原始內容 URL；無有效圖片或失去篩選結果時安全關閉／重設。
-- [x] **索引未完成的貼上引導**：針對後端的 `DuplicateIndexRequired` 產生穩定可辨識的 HTTP 409 結構 `code=duplicate_index_required`（不影響 `duplicate_photo` 既有二次確認），前端任何新增照片／拖曳／Ctrl+V／LINE 圖片匯入遇此情形顯示明確中文原因與「前往重複掃描」單一主要操作。保留當前目錄與待上傳照片的安全暫存狀態（至少不誤稱已儲存）；啟動互動式新手引導，定位「照片品質檢查」→「重複圖片」→「開始重複掃描（增量預設）」及完成狀態，明確提示掃描成功後回來重新貼上；可關閉／跳過與重試，不要每次無條件干擾已完成索引的正常貼上，不可自動執行大規模雜湊／下載 Drive 佔位。
+- [x] **統一大圖檢視器**：在「照片品質檢查」與「重複照片」清單，改用可共用的照片牆風格全螢幕深色 Modal（依視窗高度自適應），預設按 contain 顯示完整原圖、可調百分比縮放與捲動查看細節；上方顯示照片名稱及工具列，提供上一張／下一張按鈕、目前序號及關閉；支援鍵盤 ← →、Escape、合理的焦點管理／背景禁止捲動、窄視窗與深色／淺色主題可讀。上下張僅在**目前已載入清單**中依可見順序切換，不跨頁私自拉取所有原圖，也不修改圖片。保留設備編碼、槽位、相對路徑、原因及原始內容 URL；無有效圖片或失去篩選結果時安全關閉／重設。
+- [x] **索引未完成的貼上引導**：針對後端的 `DuplicateIndexRequired` 產生穩定可辨識的 HTTP 409 結構 `code=duplicate_index_required`（不影響 `duplicate_photo` 既有二次確認），前端任何新增照片／拖曳／Ctrl+V／LINE 圖片匯入遇此情形顯示明確中文原因與「前往重複掃描」單一主要操作。保留當前目錄與待上傳照片的安全暫存狀態（至少不誤稱已儲存）；啟動互動式新手引導，定位「重複照片」→「開始重複掃描」及完成狀態，明確提示掃描成功後回來重新貼上；可關閉／跳過與重試，不要每次無條件干擾已完成索引的正常貼上，不可自動執行大規模雜湊／下載 Drive 佔位。
 - [x] **可靠性與回歸**：補足 HTTP 409 API 模式、正常重複警告、索引未建立／大量照片、離線根目錄、切 Root、掃描失敗或取消後操作的合成後端測試；新增前端大圖切換、縮放、鍵盤互動、條件切換與導覽步驟的測試，並實際執行 pytest／Vitest／Ruff check／format／TypeScript＋Vite／版本一致性與 Windows EXE＋繁中 installer 打包、portable/installer 自動更新 E2E。此 UI 大圖切換與引導屬新增能力，依 SemVer 將歷史未發布的 v1.10.1 PATCH 基線統一提升為 v1.11.0 MINOR 開發版；未獲授權不得推送 GitHub、Tag、Release。
 - [ ] **Windows WebView2／真實 Drive UI 驗收**：使用授權測試圖片，在品質清單與重複清單操作縮放、上一張／下一張、鍵盤、不同尺寸；以索引不完整的測試 root 貼圖、依引導完成手動掃描，再返回貼圖成功或出現真正重複衝突，並檢查原始圖片與資料庫未意外變更。合成測試與打包不代表實機驗收，未親自看到結果維持 [ ]。
 
@@ -373,9 +537,9 @@ M15 歷史開發版本：v1.6.1（PATCH，修正線上更新器實機失敗）�
 
 **問題／原因**：從「照片品質檢查」或「清冊核對」點設備「前往照片牆」切換到 `browse`，`App.tsx` 的大條件式渲染將原頁元件卸載；再返回時 `PhotoQualityView`／`ReconcileView` 的本地 `useState`（品質分類、模式／重複照片子頁、搜尋、篩選、分頁、掃描結果與清冊選取／分析結果）被重新初始化。一般上方標籤切換即使外觀看似沒有重置，也不得依賴目前的卸載行為。目標是在**同一個 FireLens 執行階段中**保留已打開的工作頁狀態，直到使用者自行改條件／按重新掃描；本次不是跨關閉程式永久保存，也不能把舊查詢錯誤套到不同根目錄／清冊。
 
-- [x] **頁面保活與導覽**：調整 `App.tsx` 將「照片品質檢查」與「清冊核對」改為首次進入才掛載、離開後仍保留元件實體但不可見（hidden/inert 或等效方案）；保留既有 `onOpenItem` 指向設備照片牆、其他功能頁顯示及焦點/鍵盤操作；不可無端啟動從未開啟的品質分析或清冊請求。重複圖片 `DuplicatePhotoPanel` 的子分頁與掃描狀態亦需保留。
-- [x] **查詢狀態與結果保留**：品質頁保留 root、品質／重複子分頁、搜尋、分類、月份、棟別、問題篩選、排序、縮圖尺寸、頁碼和已載入的列表；清冊頁保留 root、已選清冊、月份／分類／棟別篩選、缺照條件、表單草稿及上次分析結果。從任一結果「前往照片牆」後回到原頁不要求重新點「分析／查詢／掃描」。只有原始資料明確更換、刪除或使用者手動刷新時才依原有規則重新分析，不能將過期資料錯誤顯示為最新。
-- [x] **自動化測試與回歸**：新增前端導覽／元件掛載回歸測試，驗證首次進入、切 browse、返回品質與清冊、重複圖片子分頁，保留 filters/results 與狀態、隱藏頁面不能操作與不會重複初始化；執行 Vitest、TypeScript/Vite、pytest、Ruff、版本一致性，依 Windows 桌面 UI 變更重打包 EXE／繁中 setup、portable／installer 更新器自測。歷史 Release v1.10.0 已發布，本次相容 Bugfix 依 PATCH 升為 v1.10.1 開發版；同步 `desktop/version.py`／`pyproject.toml`／`uv.lock`／前端 fallback、README／AGENTS／TASKS。未經授權不得 Push、Tag、Release。
+- [x] **頁面保活與導覽**：調整 `App.tsx` 將「照片品質檢查」與「清冊核對」改為首次進入才掛載、離開後仍保留元件實體但不可見（hidden/inert 或等效方案）；保留既有 `onOpenItem` 指向設備照片牆、其他功能頁顯示及焦點/鍵盤操作；不可無端啟動從未開啟的品質分析或清冊請求。「重複照片」主分頁與掃描狀態亦需保留。
+- [x] **查詢狀態與結果保留**：品質與重複照片頁各自保留 root、搜尋、分類、月份、棟別、問題篩選、排序、縮圖尺寸、頁碼和已載入的列表；清冊頁保留 root、已選清冊、月份／分類／棟別篩選、缺照條件、表單草稿及上次分析結果。從任一結果「前往照片牆」後回到原頁不要求重新點「分析／查詢／掃描」。只有原始資料明確更換、刪除或使用者手動刷新時才依原有規則重新分析，不能將過期資料錯誤顯示為最新。
+- [x] **自動化測試與回歸**：新增前端導覽／元件掛載回歸測試，驗證首次進入、切 browse、返回品質、清冊與重複照片主分頁，保留 filters/results 與狀態、隱藏頁面不能操作與不會重複初始化；執行 Vitest、TypeScript/Vite、pytest、Ruff、版本一致性，依 Windows 桌面 UI 變更重打包 EXE／繁中 setup、portable／installer 更新器自測。歷史 Release v1.10.0 已發布，本次相容 Bugfix 依 PATCH 升為 v1.10.1 開發版；同步 `desktop/version.py`／`pyproject.toml`／`uv.lock`／前端 fallback、README／AGENTS／TASKS。未經授權不得 Push、Tag、Release。
 - [ ] **Windows WebView2 實機驗收**：用授權測試資料，實際在品質／重複／清冊中設定查詢 → 前往照片牆 → 返回，確認原查詢、滾動與結果沒有重置；另測不同 root、極大量資料、背景掃描、縮放及深淺模式。未操作實機不勾選此項。
 
 **M19-D 自動化驗證證據（2026-11-13）**：`frontend/src/RetainedView.tsx` 使用已造訪頁面保留及 `hidden`／`inert`／`aria-hidden` 隱藏；`frontend/src/retainedView.test.tsx` 新增 4 項 SSR／掛載契約測試，涵蓋先進入頁面、切 browse、返回原頁、品質子分頁及清冊結果，不誤稱已執行真正的 WebView2 滑鼠端到端測試。完整 `npm run test -- --run` **85 passed**、`npm run build` TypeScript/Vite 通過；`uv run --locked pytest -q` **227 passed**（1 項既有 Starlette deprecation warning）、`uv run --locked ruff check .` PASS、`uv run --locked ruff format --check .` 82 files PASS、`uv run --locked python packaging/check_version_consistency.py` v1.10.1 一致。依 AGENTS 規則重建 Graphify：`graphify-out/graph.json` 及 `GRAPH_REPORT.md` 皆成功（1,117 nodes、2,949 edges），產物僅本機、未提交。Windows `powershell -NoProfile -ExecutionPolicy Bypass -File packaging/build.ps1` **Exit Code 0**，繁中 `dist/installer/FireLens-1.10.1-setup.exe` 建置成功、Inno Setup Verification successful；正式打包後 portable／installer 更新器 READY／HEALTHY、rollback、故障注入 E2E passed；本機 setup SHA-256=`F8CE4F401A5F3EAEDE9950A67A07B39BAA742A64069DE8BC53140B89D8F29E3C`。真正 Windows WebView2、現場 Google Drive 資料及人工換頁操作仍屬待驗收；本輪不 Push、不 Tag、不 Release。
@@ -406,7 +570,7 @@ M15 歷史開發版本：v1.6.1（PATCH，修正線上更新器實機失敗）�
 - [x] **持久化 SHA-256 增量索引**：確認現有 photo 索引資料欄位，設計 SQLite 圖片雜湊索引及必要 migration。以安全相對路徑、檔案大小、mtime_ns 與雜湊演算法版本判定快取有效性；新增／變更重算、刪除／移動清除舊索引。預設增量掃描，另提供強制全量重建；不得只看檔名、設備編號或尺寸，也不得依靠已過期雜湊報告無重複。索引不保存圖片位元組。
 - [x] **新增圖片的跨設備即時預檢**：所有加入圖片入口（按鈕、拖放、Ctrl+V／LINE、換圖及直接 API）在寫入前計算實際輸出檔案的 SHA-256，比對所選根目錄的全部有效照片索引；命中時先核對安全本機來源，避免舊索引誤報。沿用同設備 409 保護，跨設備命中也必須由後端攔截並回傳重複來源；不可僅用前端提示。若索引未建完，必須明示「待檢查」或要求先完成安全掃描，不能假裝沒有重複。
 - [x] **重複警告與確認視窗**：置中比較「已有圖片／準備新增圖片」，顯示類別、月份、棟別、設備編號、槽位、檔名與安全相對路徑；多筆命中列出數量與全部來源，提供「查看原照片」「取消儲存（預設）」「仍要儲存」。只有明確確認才容許保存另一份並產生安全新檔名，不得覆寫、刪除、移動原圖。設備切換、取消、重入或離線期間確認不得錯誤套用到另一設備；保留不含原圖內容的必要稽核紀錄。
-- [x] **手動全資料庫重複掃描**：整合在「照片品質檢查」既有主頁，新增「重複圖片」篩選與依 SHA-256 分組的結果卡；預設手動增量掃描，可選完整重新分析。提供已處理／總數、進度、取消、錯誤、沿用快取、重複群組與涉及設備數、縮圖與「前往照片牆」；CSV／Excel 可匯出完整匹配清單而非僅當頁 40 筆。使用 Windows 檔案總管直接跨設備複製照片後，下一次手動掃描也必須能找出重複。
+- [x] **手動全資料庫重複掃描**：「重複照片」主分頁提供篩選與依 SHA-256 分組的結果卡。依有效指紋數建議完整或增量掃描，由使用者手動啟動。提供已處理／總數、進度、取消、錯誤、沿用快取、重複群組與涉及設備數、縮圖與「查看設備照片」。CSV／Excel 可匯出所有符合篩選的群組。使用 Windows 檔案總管直接跨設備複製照片後，下一次手動掃描也必須能找出重複。
 - [x] **Drive 與安全限制**：不觸發 Google Drive 雲端佔位檔下載；離線、無權限、檔案不可讀時記為「未檢查／待同步」，不能當成無重複。排除系統目錄、使用者自訂排除目錄、符號連結及 reparse point，只檢查所選根目錄內的安全圖片。不將影像或雜湊傳到外部、不自動更名刪除、避免大量照片雜湊阻塞 UI；離線佇列同樣必須確保重複檢查及人工確認語意。
 - [x] **精確重複與相似照片分期**：第一階段只做 SHA-256「檔案內容完全相同」；若重新壓縮、裁切、調色、修改 metadata 導致位元組不同，不得宣稱完全相同。第二階段另規劃感知雜湊／視覺相似度並由人工確認，本次不實作第二階段。
 - [x] **已完成自動測試與回歸**：以合成照片和 SQLite 驗證「三-07-25 → 水帶 F-19-13」跨設備、跨月份／類別同位元組重複；測同設備、不同內容同檔名、同大小不同內容、移動／刪除／變更、索引失效、尚未索引、重複命中多台、取消／仍存、API 409、檔案總管直接複製後掃描、品質頁分組與 CSV／Excel 全量匯出、雲端佔位／排除與大量圖片增量效能。確認不變更任何原圖及既有清冊／設備異常。執行 Ruff、pytest、Vitest、TypeScript/Vite、版本一致性與 Windows EXE／setup 打包和更新器自測，並同步 AGENTS／README／TASKS；未驗證項目保持未完成。

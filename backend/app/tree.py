@@ -4,17 +4,19 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from .folder_catalog import load_folder_catalog
-from .settings import excluded_root_folders
+from .folder_catalog import current_catalog
+from .issues import folder_issue_options
+from .settings import excluded_root_folders, folder_note
 
 
 def build_tree(conn: sqlite3.Connection, root_id: int) -> list[dict[str, Any]]:
     rows = conn.execute(
         """
         SELECT i.id, c.code AS category_code, c.name AS category_name,
-               i.year, i.period, i.building, i.code, i.status, i.photo_count
+               i.year, i.period, i.building, i.code, i.status, i.photo_count,x.label_id
         FROM item AS i
         JOIN category AS c ON c.id = i.category_id
+        LEFT JOIN item_issue x ON x.root_id=i.root_id AND x.item_relative_path=i.relative_path
         WHERE i.root_id = ?
         ORDER BY c.id, i.year, i.period, i.building, i.code
         """,
@@ -64,6 +66,7 @@ def build_tree(conn: sqlite3.Connection, root_id: int) -> list[dict[str, Any]]:
         )
         return building
 
+    options = folder_issue_options(conn)
     for row in rows:
         building = ensure_path(
             str(row["category_code"]),
@@ -72,12 +75,19 @@ def build_tree(conn: sqlite3.Connection, root_id: int) -> list[dict[str, Any]]:
             str(row["building"]),
         )
         assert building is not None
+        note = folder_note(row["code"])
+        suggest = (
+            row["category_code"] == "extinguisher"
+            and note in options
+            and (options[note] is None or options[note] != row["label_id"])
+        )
         building["children"].append(
             {
                 "type": "item",
                 "key": str(row["id"]),
                 "id": row["id"],
                 "label": row["code"],
+                **({"issue_suggestion": note} if suggest else {}),
                 "status": row["status"],
                 "photo_count": row["photo_count"],
             }
@@ -100,7 +110,9 @@ def build_tree(conn: sqlite3.Connection, root_id: int) -> list[dict[str, Any]]:
                     "children": {},
                 }
 
-    catalog = load_folder_catalog(conn, root_id)
+    if root_path is None:
+        return []
+    catalog = current_catalog(conn, root_id, root_path)
     for entry in catalog["years"]:
         if category_names.get(entry["category_code"], "").casefold() in excluded:
             continue

@@ -2,7 +2,7 @@ import type { ItemDetail, PhotoRecord } from './types'
 /** The same slot choices for the photo wall and unmapped-photo quick actions. */
 export function displaySlotsForItem(item: ItemDetail | null, preferred?: readonly string[]): string[] {
   if (!item) return []
-  const base = preferred && preferred.length === item.slots.length ? preferred : item.slots
+  const base = !item.conditional_slots && preferred && preferred.length === item.slots.length && preferred.every(s => item.slots.includes(s)) ? preferred : item.slots
   return [...base, ...(item.custom_slots ?? [])]
 }
 

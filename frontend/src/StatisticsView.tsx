@@ -7,12 +7,13 @@ import { api } from './api'
 import type { IssueLabel, IssueStatistics, RootRecord, SharedIssueStatus, SharedIssueBackup, SharedIssueConflict, SharedSyncResult } from './types'
 
 type Props = {
+  revision?: number
   roots: RootRecord[]
   onOpenItem: (rootId: number, itemId: number) => void
   onLabelsChanged: () => void
 }
 
-export function StatisticsView({ roots, onOpenItem, onLabelsChanged }: Props) {
+export function StatisticsView({ revision, roots, onOpenItem, onLabelsChanged }: Props) {
   const [stats, setStats] = useState<IssueStatistics | null>(null)
   const [rootId, setRootId] = useState('')
   const [labelId, setLabelId] = useState('')
@@ -150,7 +151,7 @@ export function StatisticsView({ roots, onOpenItem, onLabelsChanged }: Props) {
     void refresh(rootId).catch((err) => setError(err instanceof Error ? err.message : '讀取統計失敗'))
     // refresh on root selection and remount, without polling real photo files
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [rootId])
+  }, [rootId, revision])
 
   async function saveIssueExport(format: 'csv' | 'xlsx') {
     if (exporting || refreshing || rows.length === 0) return

@@ -358,24 +358,40 @@ def thumbnail_quality(conn: sqlite3.Connection) -> int:
     return int(DEFAULT_SETTINGS["thumbnail_quality"])
 
 
-def update_category_slots(
-    conn: sqlite3.Connection,
-    category_code: str,
-    slots: list[str],
-    *,
-    confirm_unmapped: bool = False,
-    slot_order: list[str] | None = None,
-    custom_slots: list[str] | None = None,
-) -> dict[str, object]:
-    """Atomically update one category's slot labels, order and optional slots."""
-    from .scanner import _slot_for, _status_for
+DEFAULT_RULES = [
+    {"label": label, "enabled": True, "slots": ["前", "中", "完成"]}
+    for label in ("失壓", "錶壞", "外觀毀損", "油漆脫落", "瓶身超過十年")
+]
+NOTE_ALIASES = {"瓶身超過10年": "瓶身超過十年", "壓力錶故障": "錶壞", "壓力錶壞": "錶壞"}
 
-    row = conn.execute(
-        "SELECT id,name,slots_json,filename_aliases_json FROM category WHERE code=?",
-        (category_code,),
-    ).fetchone()
-    if row is None:
-        raise SettingsError("找不到指定類別")
+
+def folder_note(name: str) -> str:
+    match = re.fullmatch(r".+?(?:\(([^()（）]+)\)|（([^()（）]+)）)", name)
+    return (match[1] or match[2]).strip() if match else ""
+
+
+def folder_rules(conn: sqlite3.Connection) -> list[dict]:
+    return get_setting(conn, "extinguisher_slot_rules", DEFAULT_RULES)
+
+
+def conditional_slots(rules: list[dict], category: str, code: str) -> tuple[str, ...] | None:
+    if category != "extinguisher":
+        return None
+    note = folder_note(code)
+    key = NOTE_ALIASES.get(note, note)
+    for rule in rules:
+        if rule["enabled"] and rule["label"] == key:
+            return tuple(rule["slots"])
+    return None
+
+
+def required_for(
+    conn: sqlite3.Connection, category: str, code: str, slots_json: str
+) -> tuple[str, ...]:
+    return conditional_slots(folder_rules(conn), category, code) or tuple(json.loads(slots_json))
+
+
+def _clean_slots(slots: list[str]) -> list[str]:
     if not isinstance(slots, list) or not 1 <= len(slots) <= 30:
         raise SettingsError("每類至少要有 1 個槽位，最多 30 個")
     cleaned: list[str] = []
@@ -396,6 +412,95 @@ def update_category_slots(
             raise SettingsError("同一類別的槽位名稱不可重複")
         seen.add(name.casefold())
         cleaned.append(name)
+    return cleaned
+
+
+def _clean_rules(rules, aliases):
+    from .scanner import EXTINGUISHER_ALIASES
+
+    result = []
+    seen = set()
+    for rule in rules:
+        name = rule.get("label")
+        if (
+            not isinstance(name, str)
+            or not name.strip()
+            or len(name) > 80
+            or any(c in _ILLEGAL_SLOT_CHARS or c in "()（）" or ord(c) < 32 for c in name)
+        ):
+            raise SettingsError("條件名稱須為有效的單一異常名稱")
+        label = NOTE_ALIASES.get(name.strip(), name.strip())
+        if label.casefold() in seen or not isinstance(rule.get("enabled"), bool):
+            raise SettingsError("條件重複或未指定啟用狀態")
+        seen.add(label.casefold())
+        slots = _clean_slots(rule.get("slots"))
+        for source, target in {**aliases, **EXTINGUISHER_ALIASES}.items():
+            if target in slots and any(
+                source.casefold() == slot.casefold() and slot != target for slot in slots
+            ):
+                raise SettingsError("條件槽位與檔名同義詞衝突")
+        result.append({"label": label, "enabled": rule["enabled"], "slots": slots})
+    return result
+
+
+def reindex_slots(conn, iid, category, required, custom, aliases):
+    """Update only derived metadata, inside the caller's transaction."""
+    from .scanner import _slot_for, _status_for
+
+    photos = conn.execute("SELECT id,filename FROM photo WHERE item_id=?", (iid,)).fetchall()
+    for photo in photos:
+        slot = _slot_for(category, photo["filename"], custom, required, aliases)
+        conn.execute("UPDATE photo SET slot=? WHERE id=?", (slot, photo["id"]))
+    status = _status_for(
+        category, [photo["filename"] for photo in photos], required, custom, aliases
+    )
+    conn.execute("UPDATE item SET status=? WHERE id=?", (status, iid))
+
+
+def upgrade_folder_indices(conn):
+    """One-time local metadata refresh for pre-rule installations, even when auto scan is off."""
+    if get_setting(conn, "folder_slots_initialized", False):
+        return
+    rules = folder_rules(conn)
+    custom = custom_slots_for(conn, "extinguisher")
+    with conn:
+        for item in conn.execute("""SELECT i.id,i.code,c.filename_aliases_json FROM item i
+            JOIN category c ON c.id=i.category_id WHERE c.code='extinguisher'"""):
+            slots = conditional_slots(rules, "extinguisher", item["code"])
+            if slots:
+                reindex_slots(
+                    conn,
+                    item["id"],
+                    "extinguisher",
+                    slots,
+                    custom,
+                    json.loads(item["filename_aliases_json"]),
+                )
+        conn.execute(
+            "INSERT OR IGNORE INTO setting(key,value_json) "
+            "VALUES('folder_slots_initialized','true')"
+        )
+
+
+def update_category_slots(
+    conn: sqlite3.Connection,
+    category_code: str,
+    slots: list[str],
+    *,
+    confirm_unmapped: bool = False,
+    slot_order: list[str] | None = None,
+    custom_slots: list[str] | None = None,
+    slot_rules: list[dict] | None = None,
+) -> dict[str, object]:
+    """Atomically update one category's slot labels, order and optional slots."""
+    row = conn.execute(
+        "SELECT id,name,slots_json,filename_aliases_json FROM category WHERE code=?",
+        (category_code,),
+    ).fetchone()
+    if row is None:
+        raise SettingsError("找不到指定類別")
+    cleaned = _clean_slots(slots)
+    seen = {name.casefold() for name in cleaned}
     old = list(json.loads(str(row["slots_json"])))
     removed = set(old) - set(cleaned)
     if removed and not confirm_unmapped:
@@ -452,7 +557,15 @@ def update_category_slots(
     removed_optional = set(custom_slots_for(conn, category_code)) - set(custom) - set(cleaned)
     if removed_optional and not confirm_unmapped:
         raise SettingsError("移除選填槽位可能使既有照片未對應，需再次確認")
-    items = conn.execute("SELECT id FROM item WHERE category_id=?", (row["id"],)).fetchall()
+    rules = folder_rules(conn)
+    if slot_rules is not None:
+        if category_code != "extinguisher":
+            raise SettingsError("條件槽位僅適用滅火器")
+        new_rules = _clean_rules(slot_rules, aliases)
+        if rules != new_rules and not confirm_unmapped:
+            raise SettingsError("修改條件槽位可能使既有照片未對應，需再次確認")
+        rules = new_rules
+    items = conn.execute("SELECT id,code FROM item WHERE category_id=?", (row["id"],)).fetchall()
     order = get_setting(conn, "slot_order", {})
     if not isinstance(order, dict):
         order = {}
@@ -477,33 +590,16 @@ def update_category_slots(
                        updated_at=CURRENT_TIMESTAMP""",
                 (key, json.dumps(value, ensure_ascii=False)),
             )
-        for item in items:
-            iid = int(item["id"])
-            photos = conn.execute(
-                "SELECT id,filename FROM photo WHERE item_id=?", (iid,)
-            ).fetchall()
-            for photo in photos:
-                slot = _slot_for(
-                    category_code,
-                    str(photo["filename"]),
-                    tuple(custom),
-                    tuple(cleaned),
-                    aliases,
-                )
-                conn.execute("UPDATE photo SET slot=? WHERE id=?", (slot, photo["id"]))
+        if slot_rules is not None:
             conn.execute(
-                "UPDATE item SET status=? WHERE id=?",
-                (
-                    _status_for(
-                        category_code,
-                        [str(photo["filename"]) for photo in photos],
-                        tuple(cleaned),
-                        tuple(custom),
-                        aliases,
-                    ),
-                    iid,
-                ),
+                """INSERT INTO setting(key,value_json) VALUES('extinguisher_slot_rules',?)
+                ON CONFLICT(key) DO UPDATE SET value_json=excluded.value_json,
+                updated_at=CURRENT_TIMESTAMP""",
+                (json.dumps(rules, ensure_ascii=False),),
             )
+        for item in items:
+            required = conditional_slots(rules, category_code, item["code"]) or tuple(cleaned)
+            reindex_slots(conn, item["id"], category_code, required, tuple(custom), aliases)
         conn.execute(
             "INSERT INTO audit_log(action,target_path,detail_json) VALUES(?,?,?)",
             (

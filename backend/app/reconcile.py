@@ -13,12 +13,13 @@ from pathlib import Path
 
 from openpyxl import Workbook, load_workbook
 
+from .settings import required_for
+
 SECTION_HEADERS = ("棟別樓層", "區段")
 DEVICE_HEADERS = ("設備編號", "編號", "滅火器編號", "設備名稱")
 SPECIFICATION_HEADERS = ("型式規格",)
 LAST_REPLACEMENT_HEADERS = ("上次更換日",)
 DEVICE_NO_RE = re.compile(r"^[^\s,]+(?:-[^\s,]+)+$")
-REQUIRED_SLOTS = ("編號", "藥劑", "完成")
 SPECIAL_PERIODS = {
     "5P 二氧化碳滅火器",
     "壓力錶壞",
@@ -594,11 +595,14 @@ def _item_payload(conn: sqlite3.Connection, item: sqlite3.Row) -> dict[str, obje
     )
     slots = {row["slot"] for row in photos if row["slot"]}
     unmapped_count = sum(row["slot"] is None for row in photos)
-    missing_slots = [slot for slot in REQUIRED_SLOTS if slot not in slots]
+    required = required_for(conn, item["category_code"], item["code"], item["slots_json"])
+    missing_slots = [slot for slot in required if slot not in slots]
     suggestions = [
         {"filename": row["filename"], "suggestion": suggestion}
         for row in photos
-        if row["slot"] is None and (suggestion := _dirty_name_suggestion(row["filename"]))
+        if row["slot"] is None
+        and (suggestion := _dirty_name_suggestion(row["filename"]))
+        and suggestion[:-4] in required
     ]
     if any(row["cloud_placeholder"] for row in photos):
         status = "cloud_not_downloaded"

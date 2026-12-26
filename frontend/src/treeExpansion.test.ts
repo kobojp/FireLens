@@ -1,5 +1,19 @@
 import { describe, expect, it } from 'vitest'
-import { branchPathKey, itemBranchPath, revealCreatedBranch, toggleTreeBranch } from './tree'
+import { allBranchKeys, branchPathKey, itemBranchPath, revealCreatedBranch, toggleTreeBranch } from './tree'
+
+it('collects full paths for every folder including empty branches without equipment keys', () => {
+  expect(allBranchKeys([{ type: 'category', key: 'a', label: 'A', children: [
+    { type: 'year', key: '2026', label: '2026', children: [
+      { type: 'period', key: '1/2', label: '1/2', children: [
+        { type: 'building', key: 'b', label: 'B', children: [{ type: 'item', key: '7', label: '設備' }] },
+      ] },
+    ] },
+    { type: 'year', key: '2027', label: '2027' },
+  ] }])).toEqual([
+    'category:a', 'category:a/year:2026', 'category:a/year:2026/period:1%2F2',
+    'category:a/year:2026/period:1%2F2/building:b', 'category:a/year:2027',
+  ])
+})
 
 const cat = (key: string) => [{ type: 'category' as const, key }]
 const year = (category: string, key: string) =>

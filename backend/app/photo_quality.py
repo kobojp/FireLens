@@ -16,7 +16,7 @@ from PIL import Image, ImageFilter, ImageOps, ImageStat
 from .db import database
 from .organizer import _canonical_filename, _variant_issues
 from .reconcile import SPECIAL_PERIODS
-from .scan_jobs import scan_job_status
+from .scan_jobs import scan_job_status, scan_start_lock
 from .scanner import CLOUD_PLACEHOLDER_FLAGS, ScanCancelled, scan_root
 
 ALGORITHM = "laplacian-pillow-1"
@@ -148,7 +148,13 @@ def _candidates(conn: sqlite3.Connection, root_id: int, category: str, period: s
 
 
 def scan_quality(root_id: int, *, full: bool = False, category: str = "", period: str = "") -> dict:
-    with _LOCK:
+    from .duplicates import job_status as duplicate_status
+
+    with scan_start_lock, _LOCK:
+        if duplicate_status(root_id)["state"] == "running":
+            raise QualityError("重複照片正在排隊或掃描中")
+        if scan_job_status(root_id)["state"] == "running":
+            raise QualityError("照片索引正在掃描，請完成後再執行品質掃描")
         if _JOBS.get(root_id, {}).get("state") == "running":
             raise QualityError("照片品質掃描已在進行中")
         job = {
@@ -183,7 +189,7 @@ def _run(root_id: int, category: str, period: str, job: dict) -> None:
             from .duplicates import job_status as duplicate_job_status
 
             if duplicate_job_status(root_id)["state"] == "running":
-                raise QualityError("重複圖片掃描正在進行中，請完成後再執行品質掃描")
+                raise QualityError("重複照片掃描正在進行中，請完成後再執行品質掃描")
             root = _root(conn, root_id)
             sensitivity = sensitivity_for(conn, root_id)
             algorithm = quality_algorithm(sensitivity)
@@ -405,6 +411,9 @@ def gallery(
         for key in ("q_size", "q_time", "q_algorithm", "review_version"):
             data.pop(key, None)
         photos.setdefault(row["item_id"], []).append(data)
+    from .settings import conditional_slots, folder_rules
+
+    rules = folder_rules(conn)
     items = []
     for item in rows:
         pictures = photos.get(item["id"], [])
@@ -415,7 +424,9 @@ def gallery(
             *_variant_issues(item["building"], issue_type="building", context={}),
             *_variant_issues(item["code"], issue_type="code", context={}),
         ]
-        known_slots = tuple(json.loads(item["slots_json"]))
+        known_slots = conditional_slots(rules, item["category"], item["code"]) or tuple(
+            json.loads(item["slots_json"])
+        )
         slots = ["舊制照片"] if legacy else ["特例照片"] if special else list(known_slots)
         if not exempt_slots and any(p["slot"] is None for p in pictures):
             slots.append("未對應照片")
@@ -425,6 +436,8 @@ def gallery(
                 if item["category"] == "extinguisher" and not exempt_slots
                 else (None, None)
             )
+            if suggested and Path(suggested).stem not in known_slots:
+                suggested, filename_reason = None, None
             image["suggested_filename"] = suggested
             image["filename_reason"] = filename_reason
             image["display_slot"] = (

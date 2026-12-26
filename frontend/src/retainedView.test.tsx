@@ -11,14 +11,14 @@ const reconcile = readFileSync(new URL('./ReconcileView.tsx', import.meta.url), 
 describe('M19-D return from equipment photo wall keeps workspace state', () => {
   it('mounts each page after its first visit and retains it across browse', () => {
     const first = initialVisitedTabs
-    expect(first).toEqual({ quality: false, reconcile: false, statistics: false })
+    expect(first).toEqual({ quality: false, duplicates: false, reconcile: false, statistics: false })
     const visitedQuality = withVisitedTab(first, 'quality')
     const onPhotoWall = withVisitedTab(visitedQuality, 'browse')
     const visitedReconcile = withVisitedTab(onPhotoWall, 'reconcile')
     expect(onPhotoWall).toBe(visitedQuality)
     expect(withVisitedTab(visitedReconcile, 'browse')).toBe(visitedReconcile)
     expect(withVisitedTab(visitedReconcile, 'quality')).toBe(visitedReconcile)
-    expect(visitedReconcile).toEqual({ quality: true, reconcile: true, statistics: false })
+    expect(visitedReconcile).toEqual({ quality: true, duplicates: false, reconcile: true, statistics: false })
   })
 
   it('hides inactive panels from keyboard access without removing their previous inputs', () => {
@@ -49,11 +49,14 @@ describe('M19-D return from equipment photo wall keeps workspace state', () => {
     expect(app).toContain('pendingStatsNavigation.current = { rootId: nextRootId, itemId }')
   })
 
-  it('retains quality filters, duplicate subtab, ledger selection and results in kept-alive instances', () => {
-    for (const field of ['query', 'category', 'period', 'building', 'mode', 'offset', 'gallery', 'job']) {
+  it('retains quality filters, duplicate page, ledger selection and results in kept-alive instances', () => {
+    for (const field of ['query', 'category', 'period', 'building', 'offset', 'gallery', 'job']) {
       expect(quality).toContain(`const [${field}, set`)
     }
-    expect(quality).toContain('<DuplicatePhotoPanel')
+    expect(quality).not.toContain('<DuplicatePhotoPanel')
+    expect(app).toContain("visitedTabs.duplicates || view === 'duplicates'")
+    expect(app).toContain("<RetainedView visible={view === 'duplicates'}>")
+    expect(withVisitedTab(initialVisitedTabs, 'duplicates')).toEqual({ ...initialVisitedTabs, duplicates: true })
     for (const field of ['ledgerId', 'classificationFilter', 'missingOnly', 'result', 'pasteRows']) {
       expect(reconcile).toContain(`const [${field}, set`)
     }

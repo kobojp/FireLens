@@ -7,6 +7,7 @@ import { AppDialogHost, confirmDialog, ModalBackdrop } from './AppDialog'
 import { InspectorImageViewer } from './InspectorImageViewer'
 import { photosInDisplayOrder } from './slots'
 import { ReconcileView } from './ReconcileView'
+import { DuplicatePhotoView } from './DuplicatePhotoView'
 import { DuplicatePhotoPanel } from './DuplicatePhotoPanel'
 import { StatisticsView } from './StatisticsView'
 import { RetainedView } from './RetainedView'
@@ -14,7 +15,7 @@ import { api } from './api'
 import { LedgerManager } from './LedgerManager'
 import { SyncResultPanel } from './SyncResultPanel'
 import { RootExclusionSettings } from './RootExclusionSettings'
-import type { ItemDetail, ReconcileResult, RootRecord, SharedIssueStatus } from './types'
+import type { DuplicateGallery, ItemDetail, ReconcileResult, RootRecord, SharedIssueStatus } from './types'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 let root: Root
@@ -258,6 +259,128 @@ describe('M19-G duplicate toolbar and M19-H session summary', () => {
     expect(restore).not.toHaveBeenCalled()
     await click('取消')
     expect(restore).not.toHaveBeenCalled()
+  })
+  it('keeps the visible duplicate page until success and ignores stale responses', async () => {
+    vi.spyOn(api, 'categories').mockResolvedValue([])
+    const status = vi.spyOn(api, 'duplicateScanStatus').mockResolvedValue({ state: 'idle' } as never)
+    const scan = vi.spyOn(api, 'duplicateScan')
+    const page = (sha256: string, total = 135): DuplicateGallery => ({
+      total, total_photos: total * 2, total_devices: 90, pending: 0, skipped: 0, last_scan_at: 1700000000,
+      groups: [{ sha256, count: 2, device_count: 2, photos: [] }],
+    })
+    const pending = deferred<DuplicateGallery>()
+    const stale = deferred<DuplicateGallery>()
+    const load = vi.spyOn(api, 'duplicateGallery').mockResolvedValueOnce(page('first'))
+      .mockReturnValueOnce(pending.promise).mockRejectedValueOnce(new Error('讀取失敗'))
+      .mockReturnValueOnce(stale.promise).mockResolvedValue(page('other-root', 1))
+    const panel = (id: number) => <DuplicatePhotoPanel roots={roots} rootId={id} onOpenItem={() => undefined} />
+    await render(panel(1))
+    expect(container.textContent).toContain('最近完成重複掃描：2023')
+    await click('下一頁')
+    await click('下一頁')
+    expect(load).toHaveBeenCalledTimes(2)
+    expect(load.mock.calls[1][1].get('offset')).toBe('20')
+    expect(container.textContent).toContain('載入中')
+    expect(container.textContent).toContain('first')
+    await act(async () => pending.resolve(page('second')))
+    expect(container.textContent).toContain('第 2／7 頁')
+    expect(container.textContent).toContain('重複群組 #21')
+    await click('下一頁')
+    expect(container.textContent).toContain('讀取失敗')
+    expect(container.textContent).toContain('second')
+    expect(container.textContent).toContain('第 2／7 頁')
+    expect(status).toHaveBeenCalledTimes(1)
+    await click('上一頁')
+    await render(panel(2))
+    await act(async () => stale.resolve(page('stale')))
+    expect(container.textContent).toContain('other-root')
+    expect(container.textContent).not.toContain('stale')
+    expect(container.textContent).toContain('第 1／1 頁')
+    expect(scan).not.toHaveBeenCalled()
+  })
+  it('suggests a full scan for a fresh guided root, then resumes partial work incrementally', async () => {
+    vi.spyOn(api, 'categories').mockResolvedValue([])
+    const page = { groups: [], total: 135, pending_groups: 127, pending: 21, indexed: 0, skipped: 0, total_devices: 90, total_photos: 270 }
+    const gallery = vi.spyOn(api, 'duplicateGallery').mockResolvedValueOnce(page)
+      .mockResolvedValue({ ...page, indexed: 3, pending: 18 })
+    const queued = { state: 'running', phase: 'queued', total: 0, done: 0, full: true }
+    vi.spyOn(api, 'duplicateScanStatus').mockResolvedValue({ state: 'idle' } as never)
+    const scan = vi.spyOn(api, 'duplicateScan').mockResolvedValue(queued as never)
+    const cancel = vi.spyOn(api, 'duplicateCancel').mockResolvedValue({ state: 'cancelled' } as never)
+    const sources = [...roots, { ...roots[0], id: 2, label: '乙' }]
+    const view = (ticket: number | null) => <><DuplicatePhotoView roots={sources} defaultRootId={1}
+      guidedRootId={2} guideTicket={ticket} indexingRootId={2} /><AppDialogHost /></>
+    await render(view(7))
+    expect(gallery.mock.calls.map(call => call[0])).toEqual([2])
+    const mode = () => container.querySelector<HTMLOptionElement>('option[value="full"]')!
+    expect(mode().selected).toBe(true)
+    expect(container.querySelector('.quality-stats')?.textContent).toContain('待確認127')
+    expect(scan).not.toHaveBeenCalled()
+    await click('排隊開始')
+    expect(scan).not.toHaveBeenCalled()
+    await click('確認執行')
+    expect(scan).toHaveBeenCalledExactlyOnceWith(2, true)
+    expect(container.textContent).toContain('已排隊')
+    expect(container.textContent).not.toContain('尚有 21 張')
+    expect(container.querySelector('[role="progressbar"]')).toBeNull()
+    await click('取消排隊')
+    expect(cancel).toHaveBeenCalledExactlyOnceWith(2)
+    expect(container.textContent).toContain('已取消掃描')
+    expect(mode().selected).toBe(false)
+    expect(container.textContent).toContain('可沿用 3 張')
+    await render(view(null))
+    expect(gallery.mock.calls.at(-1)?.[0]).toBe(1)
+    for (const [label, key] of [['待確認','pending'], ['同資料夾','same'], ['不同資料夾','cross'],
+      ['混合','mixed'], ['已允許','allowed'], ['全部','']]) {
+      await click(label)
+      expect(gallery.mock.calls.at(-1)?.[1].get('review')).toBe(key)
+      expect(container.querySelector('[aria-pressed="true"]')?.textContent).toBe(label)
+    }
+    expect(scan).toHaveBeenCalledTimes(1)
+  })
+  it('refreshes a retained duplicate list and suggested mode when a browse scan finishes', async () => {
+    vi.spyOn(api, 'categories').mockResolvedValue([])
+    const gallery = vi.spyOn(api, 'duplicateGallery').mockResolvedValueOnce({ groups: [], total: 0, indexed: 0 } as never)
+      .mockResolvedValue({ groups: [], total: 0, indexed: 12 } as never)
+    vi.spyOn(api, 'duplicateScanStatus').mockResolvedValue({ state: 'idle' } as never)
+    const request = Promise.resolve({ state: 'completed' } as never)
+    await render(<DuplicatePhotoView roots={roots} defaultRootId={1} />)
+    expect(container.textContent).toContain('完整掃描（建議）')
+    await render(<DuplicatePhotoView roots={roots} defaultRootId={1} directScans={{ 1: { request, phase: 'running' } }} />)
+    expect(container.textContent).toContain('掃描中…')
+    await render(<DuplicatePhotoView roots={roots} defaultRootId={1} directScans={{ 1: { request, phase: 'done' } }} />)
+    expect(gallery).toHaveBeenCalledTimes(2)
+    expect(container.textContent).toContain('增量掃描（建議）')
+  })
+  it('shows ETA only for sampled hashing, refreshes at completion and distinguishes failure', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.spyOn(api, 'categories').mockResolvedValue([])
+      const gallery = vi.spyOn(api, 'duplicateGallery').mockResolvedValue({ groups: [], total: 0, indexed: 9 } as never)
+      const active = { state: 'running', phase: 'hashing', total: 40, done: 10, analyzed: 1, cached: 9, skipped: 0,
+        analysis_started_at: Date.now() / 1000 - 4 }
+      vi.spyOn(api, 'duplicateScanStatus').mockResolvedValueOnce({ state: 'idle' } as never)
+        .mockResolvedValueOnce(active as never).mockResolvedValue({ ...active, state: 'completed', done: 40 } as never)
+      const scan = vi.spyOn(api, 'duplicateScan').mockResolvedValueOnce({ ...active, phase: 'indexing' } as never)
+        .mockResolvedValueOnce({ state: 'error', error: '索引更新失敗' } as never)
+      await render(<DuplicatePhotoView roots={roots} defaultRootId={1} />)
+      await click('開始重複掃描')
+      expect(scan).toHaveBeenCalledWith(1, false)
+      expect(container.textContent).toContain('正在更新照片索引')
+      expect(container.textContent).not.toContain('預估剩餘')
+      await act(async () => vi.advanceTimersByTimeAsync(800))
+      expect(container.textContent).toContain('預估剩餘約')
+      expect(container.textContent).toContain('剩餘 30 張')
+      expect(container.textContent).toContain('25%')
+      await act(async () => vi.advanceTimersByTimeAsync(800))
+      expect(container.textContent).toContain('重複檢查完成')
+      expect(gallery).toHaveBeenCalledTimes(2)
+      await click('開始重複掃描')
+      expect(container.textContent).toContain('掃描失敗')
+      expect(container.textContent).toContain('索引更新失敗')
+      expect(container.textContent).not.toContain('處理中')
+      expect(container.querySelector('[role="progressbar"]')).toBeNull()
+    } finally { vi.useRealTimers() }
   })
   it('requires approval for full duplicate scan and keeps cancel free of side effects', async () => {
     vi.spyOn(api, 'categories').mockResolvedValue([])
