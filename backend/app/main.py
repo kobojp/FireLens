@@ -182,7 +182,7 @@ from .storage import (
     reorder_photos,
 )
 from .tree import build_tree
-from .tree_folders import change_branch, check_device
+from .tree_folders import change_branch, check_device, move_device
 
 
 def _frontend_dist_dir() -> Path:
@@ -211,6 +211,14 @@ class ItemFolderCreate(BaseModel):
 class FolderIssueConfirm(BaseModel):
     path: str
     previous_label_id: int | None
+
+
+class DeviceMove(BaseModel, extra="forbid"):
+    year: str | None = Field(default=None, min_length=1)
+    period: str | None = Field(default=None, min_length=1)
+    revision: str = Field(min_length=1)
+    building: str = Field(min_length=1)
+    preview_revision: str | None = Field(default=None, min_length=1)
 
 
 class TreeFolderChange(BaseModel):
@@ -480,7 +488,7 @@ def _item_detail(conn: sqlite3.Connection, item_id: int) -> dict[str, object]:
 def _check_comparison(conn, item_id, revision, photo_id=None, *, opening=False) -> Path:
     item = _item_detail(conn, item_id)
     if not revision or revision != item["revision"]:
-        raise HTTPException(409, "設備或照片已變更，請重開比對視窗")
+        raise HTTPException(409, "設備或照片已變更，請重新選取設備或重開比對視窗")
     if not opening and any(
         status(item["root_id"])["state"] == "running"
         for status in (scan_job_status, quality_job_status, duplicate_job_status)
@@ -1008,6 +1016,35 @@ def create_app() -> FastAPI:
     def item_detail(item_id: int) -> dict[str, object]:
         with database() as conn:
             return _item_detail(conn, item_id)
+
+    @app.post("/api/items/{item_id}/move")
+    def move_folder(item_id: int, payload: DeviceMove) -> dict:
+        with scan_start_lock, database() as conn:
+            try:
+                if payload.preview_revision is not None:
+                    conn.execute("BEGIN IMMEDIATE")
+                item = _item_detail(conn, item_id)
+                if payload.revision != item["revision"]:
+                    raise StorageConflict("設備或照片已變更，請重新選取")
+                _check_folder_jobs(item["root_id"])
+                result = move_device(
+                    conn,
+                    item,
+                    payload.building,
+                    payload.preview_revision,
+                    payload.year,
+                    payload.period,
+                )
+            except StorageError as exc:
+                raise HTTPException(409, str(exc)) from exc
+            except (OSError, sqlite3.Error) as exc:
+                raise HTTPException(409, "無法安全移動設備，請確認資料夾與連線狀態") from exc
+            if payload.preview_revision is not None:
+                try:
+                    sync_record_renamed_item(conn, item_id, item["relative_path"], item["code"])
+                except (SyncError, OSError, sqlite3.Error):
+                    result["warning"] = "設備已移動，但共享異常事件尚未寫入，請檢查同步狀態。"
+            return result
 
     @app.post("/api/items/{item_id}/open-folder")
     def open_item_folder(item_id: int, revision: str) -> dict:
@@ -1614,7 +1651,8 @@ def create_app() -> FastAPI:
 
     @app.post("/api/folders/year", status_code=201)
     def add_year_folder(payload: YearFolderCreate) -> dict[str, object]:
-        with database() as conn:
+        with scan_start_lock, database() as conn:
+            _check_folder_jobs(payload.root_id)
             try:
                 return create_year_folder(
                     conn, payload.root_id, payload.category_code, payload.year
@@ -1626,7 +1664,8 @@ def create_app() -> FastAPI:
 
     @app.post("/api/folders/period", status_code=201)
     def add_period_folder(payload: PeriodFolderCreate) -> dict[str, object]:
-        with database() as conn:
+        with scan_start_lock, database() as conn:
+            _check_folder_jobs(payload.root_id)
             try:
                 return create_period_folder(
                     conn,
@@ -1642,7 +1681,8 @@ def create_app() -> FastAPI:
 
     @app.post("/api/folders/building", status_code=201)
     def add_building_folder(payload: BuildingFolderCreate) -> dict[str, object]:
-        with database() as conn:
+        with scan_start_lock, database() as conn:
+            _check_folder_jobs(payload.root_id)
             try:
                 return create_building_folder(
                     conn,

@@ -1,5 +1,65 @@
 # 滅火器燈具照片管理系統 任務文件
 
+## 正式 GitHub Release v1.15.0
+
+- [x] R15-1 核對 M21 跨年移動、開啟資料夾及手動下載的來源、測試與 Windows E2E，審查敏感資料，準備並提交 docs/releases/v1.15.0.md。
+- [ ] R15-2 驗證版本、提交說明、標籤，非強制原子推送 main 與 v1.15.0。保留另一工作樹與本機設定。
+- [ ] R15-3 追蹤 Actions 的 Windows 建置、更新 E2E、簽章與發布，回讀正式網址和說明、標籤提交及五項資產，核對 Ed25519、大小和 SHA-256，留存結果。
+
+- 已核對指定工作樹以 54e4f00 為基準，與遠端 main 一致。另一工作樹 15796e4 有 55 筆異動，唯讀保留。沿用 LINK-2 的已驗收程式與版本，核對本機建置紀錄、兩項雜湊及更新 E2E。正式資產由 Actions 重建簽章。
+
+## M21 線上更新手動下載（併入未發布 v1.15.0）
+
+- [x] LINK-1 線上更新底部常駐 FireLens GitHub Releases 固定 HTTPS 連結，更新失敗或尚未檢查時可用，外部開啟，不自動下載或更改簽章流程。Vitest 檢查位置、網址及安全屬性，實際驗證 UI。
+- [x] LINK-2 同步文件、驗證版本、Ruff、pytest、Vitest、TS／Vite、Graphify、Windows 建置、自測、更新 E2E，核對兩個本機啟動路徑，不發布。
+
+- LINK-1 初測更新連結兩項失敗（無網址），實作後 updateLink 與 updateFlow 共 6 項通過。Edge 合成環境截圖 docs/link-preview.png 已核對。Windows WebView2 隱藏視窗實際觸發連結，攔截 webbrowser.open 確認只收到一次指定網址，設定頁保留。未開外部網站下載。
+
+- LINK-2 本輪依 packaging/build.ps1 暫改主程式輸出至 dist/1.15.0，docs/link-build.log 與 .exit 退出碼 0。Node 24、npm ci、lint、Vitest 43 檔 259 項、TS／Vite、版本、Ruff 格式 105 檔與 check、pytest 353 項通過。Starlette 棄用警告一則，Vite 主 JS 500.04 kB 提醒。Graphify 1530 節點、3901 邊、96 社群，兩份輸出均已核對。
+- 已確認內嵌 JS 含指定網址、提示與跨年度功能，隔離自測、安裝包、portable／installer READY／HEALTHY、復原與 7 種故障注入通過。保留原執行中程式為 dist/FireLens.exe.before-link.bak，兩處 FireLens.exe 均核對 SHA-256 並自測通過。重新開啟才生效，未發布。
+  - 主程式 `9BCDC0A57E49D2C63E3983F2BAA3D543DB05AEDA54306740FD3760ACF5E9C4B9`
+  - 安裝包 `62D3CA947437DE8986C7DACBA23135F6FE52BE262430DB9B52211BABEC22FBC6`
+
+## M21 同版號舊執行檔排查
+
+- [x] EXE-1 核對兩份 EXE 內嵌前端、單一實例日誌與 DEST 雜湊。確認程式關閉後保留舊包非執行備份，將版本子目錄啟動檔同步至已驗收跨年版。核對兩路徑 SHA256、隔離 EXE 自測，更新交接。僅修正本機輸出，不改程式、正式安裝目錄或資料庫。日誌 11:21:24 拒絕重複啟動。內嵌 JS 舊 index-DAp9oobE.js、新 index-BU2S50M4.js。保留 FireLens.exe.same-batch.bak，雜湊符合 MOVE。兩路徑 SHA-256 均符合 DEST，兩次隔離 --self-test 退出碼皆為 0。AGENTS 既有規則適用。
+
+## M21 移動設備跨年與跨月（取代 MOVE 原同批次限制，併入未發布 v1.15.0）
+
+- [x] DEST-1 同來源同類別允許跨年份、月份、特殊批次與同名或不同實體棟別。後端驗證完整階層，預覽綁定目的地並重驗，不覆寫。保留原檔、空棟、ID、異常、品質與重複索引，交易更新年月與棟別、失敗回復，不改清冊。舊請求維持原批次。合成 API 測試雙向、跨月、過期、重掃、阻擋。
+- [x] DEST-2 兩入口改「移動設備」，年份／月份批次／棟別連動、月份自然排序、搜尋、預帶目前位置、跨期警示與完整路徑預覽。確認後定位並選取設備，提示五秒。視窗可獨立確認新增各層，取消移動保留已建立目錄。Vitest 與合成 UI 驗證。
+- [x] DEST-2a 快速新增沿用的三個資料夾 API 缺同來源掃描互斥，補後端鎖及測試。驗證偵測到品質掃描時皆回 409，沒有新目錄。
+- [x] DEST-3 同步規格與交接，重跑版本、Ruff、pytest、前端、Graphify、隔離 Windows 打包／自測及更新 E2E，不發布。
+- [ ] DEST-4 真實多機 Drive、現場資料及其他電腦 DPI 另驗。
+
+### DEST 驗收
+
+- 原 API 不接受年份與月份，新增測試先得 422。改為成對選填後，2026 年→2027 年→2026 年特殊批次→原批次往返、不同目的地重用預覽被擋、重掃保留設備均通過。快速新增在品質掃描中曾回 201，修正後三個端點均回 409。uv run --locked pytest -q tests/test_tree_folders.py 共 22 項通過。另以合成 SQLite 核對跨年後品質與交換路徑、待同步、模擬佔位、排除及共享異常事件失敗警示。
+- Vitest 四檔 41 項通過，含年份切換重設、月份排序、跨年提示、空月份阻擋。Edge 合成照片實測新增三層、取消移動仍保留目錄、取消新增不建目錄，從 2026 年 11 月移至 2027 年 1 月，再反向跨年搜尋其他棟別，確認成功訊息消失。另測同棟 1 月移至 2 月、左樹定位。淺色與深色截圖見本機 docs/move-cross.png、docs/move-darkcross.png。隱藏 Windows WebView2 經左樹完成跨年移動並選取目的設備。
+- 本輪沿用未發布 MINOR。Node 24、隔離資料、packaging/build.ps1 本輪 npm ci、lint、Vitest 42 檔 257 項、TypeScript／Vite、Ruff 格式 105 檔與 check、pytest 353 項通過（Starlette 測試用戶端棄用警告 1 則）。Graphify 兩份輸出已更新，1527 節點、3897 邊、94 社群。
+- docs/cross-build.log 及 .exit 退出碼 0。EXE 自測、繁中安裝包、portable／installer 更新 READY／HEALTHY、回復及 7 種故障注入通過。已同步 AGENTS、README、SPEC、HANDOFF，未發布。跨年版 SHA-256 如下。
+  - `dist/FireLens.exe` `0C682124B2313E25A9EBEB2BEE027243CBC034CE4EBDDCF51927E383963D9C0B`
+  - `dist/installer/FireLens-1.15.0-setup.exe` `8E3EAB8B64141BDAF04828174013FD5095C80E2F0C1CE4F0A4C7DE010BF23758`
+
+## M21 設備移動與開啟資料夾（2026-12-27，歷史 v1.15.0 首次開發包，範圍以 DEST 為準）
+
+- [x] MOVE-1 照片瀏覽設備標題與左樹設備列提供「移動至其他棟別」與刪除左側「開啟資料夾」。沿用僅接受設備 ID／版本的開啟 API。僅限同根目錄、類別、年份、月份／批次的其他既有實體棟別，包含多層及登記空棟。操作非選取設備不切換照片牆，成功更新樹、展開目的地並保留選取。支援鍵盤、深淺色、窄版、空清單、過期回應與錯誤。
+- [x] MOVE-2 後端依索引解析目的地與來源，預覽完整相對路徑、設備與照片／檔案數，確認時重新核對設備、預覽與磁碟。拒絕同棟、虛擬或不明路徑、跨範圍、撞名、來源變更、掃描、離線、排除、占位、連結、子目錄、待同步與資料衝突。僅整個設備目錄同磁碟移動，不合併、不覆寫，保持原檔與 ID；交易更新棟別、照片、指紋、品質、異常、交換路徑與稽核，保留空棟、共享事件與失敗回復，不改清冊及共用例外。
+- [x] MOVE-2a 合成放置盒、燈具、水帶實測發現，總管新放入尚未掃描的相片被預覽當作其他檔案。設備移動時須先阻擋並提醒重掃，普通附屬檔仍顯示數量且隨資料夾移動。測試跨月阻擋與多層來源移動後重掃。
+- [x] MOVE-1a Edge 825×680 下四個按鈕擠壓設備編號。依資料樹可用寬度縮小縮排並排列按鈕，補樣式測試及 Edge 亮暗版核對編號、按鈕可見。
+- [x] MOVE-3 合成 SQLite／照片與 API 測試正常、多層、衝突、預覽過期及回滾。Vitest 驗證設備操作、預覽取消／確認、定位，啟動畫面核對。同步文件與 MINOR，重跑版本、Ruff、pytest、Vitest、TS／Vite、Graphify、Windows EXE／Setup、自測及更新 E2E，不推送或發布。
+- [x] MOVE-3a dist/FireLens.exe 正在使用，首次建置遇到 WinError 5。保留執行中的舊版，暫時只改建置輸出位置到 dist/1.15.0/FireLens.exe，Setup 沿用 dist/installer，重跑全部建置及驗收。
+- [ ] MOVE-4 其他電腦 DPI、真實 Drive 多機同步、現場照片及檔案總管實際開窗另驗。
+
+### M21 首次開發包本機驗收（歷史，後續以 DEST 為準）
+
+- 初測後端移動路由未實作時回 HTTP 405，實作後發現異常路徑仍指舊棟別。設備層改為精確比對路徑。外部新增照片三類測試曾回 200，修正後均回 409。uv run --locked pytest -q tests/test_tree_folders.py tests/test_duplicate_compare.py 共 23 項通過。另以合成 SQLite、模擬佔位／排除及同步失敗確認待同步阻擋、警示、品質與交換紀錄路徑。開啟資料夾驗證呼叫參數與版本過期阻擋，模擬 os.startfile。
+- 新增按鈕與窄版測試先失敗，整合後 startupGuide、treeFolders、browseScrollLayout、treeExpansion 四檔 41 項通過。合成照片在 Edge 從標題移動、檢視前後路徑及照片數，確認成功後保留選取，從左樹鍵盤取消無變更。825、1140、1440 寬度重驗，含深色窄版。Windows WebView2 隱藏視窗實際從左樹移回並核對選取與棟別。僅測合成目錄。
+- Node 24，隔離 FIRELENS_DATA_DIR。依 packaging/build.ps1 僅暫改主 EXE 輸出路徑，docs/move-rebuild.log 與 .exit 記錄退出碼 0。npm ci、lint、Vitest 42 檔 257 項、TS／Vite、版本一致、Ruff 格式 105 檔與 check、pytest 351 項全通過（Starlette 測試用戶端棄用警告 1 則）。Graphify 已重建並核對兩份輸出，1522 節點、3887 邊、94 社群。
+- 主 EXE 隔離 self-test、繁中安裝包、portable 與 installer 更新 READY／HEALTHY、復原及 7 種故障注入通過。未發版。本機 SHA-256 如下。
+  - `dist/1.15.0/FireLens.exe` `0A97028E5DB49FAA4063B5C5E14B238ABDC35267FF5A3EB0B4F10640B0B8913D`
+  - `dist/installer/FireLens-1.15.0-setup.exe` `7DD761013CE62A525B57EC9A235C85B9BDE84EA0D7E06E235E1B0BA9D3F1BA9A`
+
 ## 正式 GitHub Release v1.14.0（2026-12-26）
 
 - [x] R14-01 依使用者授權發布完整 M20。核對指定工作樹、遠端 main、Tag 及 Release 未重複、簽章設定名稱、本機測試與打包證據，審查變更及繁中 docs/releases/v1.14.0.md，不含現場資料、私鑰、本機路徑及建置產物。沿用已驗收 MINOR。
@@ -14,8 +74,8 @@
 - 第 2 次同提交重跑通過，Vitest 42 檔 255 項、pytest 346 項、Ruff 格式 105 檔與 check、TS／Vite、EXE 自測、繁中 Setup、portable／installer READY／HEALTHY、回復與故障注入均通過。第一次逾時根因未定，測試專用時限 12 秒，正式預設 60 秒。獨立版本閘門成功。pytest 有 2 則警告（Starlette 棄用、版本測試子程序輸出以 cp1252 解碼失敗），另有 Node 棄用提示。
 - 回讀驗證時專案閘門拒絕工作樹外的暫存位置，改在 dist 內以相同檔案重驗，未放寬檢查。
 - 正式資產 5/5 已下載並逐檔核對 GitHub 大小及 SHA-256 digest。check_release_readiness.py --tag v1.14.0 --assets-dir 驗證 Ed25519 簽章、manifest 版號、主程式檔名／大小／雜湊及兩個執行檔的 SHA256SUMS 成功。以下為 GitHub 正式檔案 SHA-256，下文各開發階段的本機產物僅供歷史核對。
-  - `FireLens-1.14.0-setup.exe`　`2887796c31fdcd8f4dc5ecefaa793b01ab87fe2f323e1c7202abc86afba62324`
-  - `FireLens-1.14.0-windows-x64.exe`　`e188c3887b16b1fad66d73b003bdaae034463b5e75b298ca5a4b562f9ed99894`
+  - 當時 `FireLens-1.14.0-setup.exe`　`2887796c31fdcd8f4dc5ecefaa793b01ab87fe2f323e1c7202abc86afba62324`
+  - 當時 `FireLens-1.14.0-windows-x64.exe`　`e188c3887b16b1fad66d73b003bdaae034463b5e75b298ca5a4b562f9ed99894`
   - `SHA256SUMS.txt`　`9c63dc976ceafa29103dc9e50a4ab6f85ba44587acaa89ee393c9041bb992ec5`
   - `update-manifest.json`　`591937f685391bf619b92537fdeab1b4ab3f50229f2eb78770e1eb0f8a6aeb9b`
   - `update-manifest.sig`　`aff93f237990d8301329236f85df41bd79ba0db7f97c9224c1e0ed3311bffbed`
@@ -160,7 +220,7 @@
 - [x] M20-2 滅火器建立／更名提供無異常或單選分類、即時名稱與槽位預覽，確認後同步設備異常統計；外部資料夾掃描不改統計，提供比對與確認入口。驗證現有備註、衝突、清除、異常統計與檔名不變。
 - [x] M20-3 設定頁可新增、修改、停用、排序條件槽位，滅火器失壓、錶壞、外觀毀損、油漆脫落、瓶身超過十年預設前／中／完成。只比對完整半形或全形尾註，其他保留原規則。測試掃描、建立、更名、設定重建、未對應、照片牆、匯入／歸槽、清冊、缺照、品質、整理、統計與匯出一致，原圖唯讀。
 - [x] M20-4 品質重複圖片標示相同資料夾、不同資料夾、混合情況與數量。定案只允許不同資料夾指定照片配對（同 root、兩個相對路徑與相同 SHA-256），品質清單可標示已允許、篩選、撤銷；同資料夾、第三處、換圖或換路徑不套用，所有貼圖照常提醒。驗證 API、篩選／分頁／匯出、跨 root、持久化與撤銷、前端操作。
-- [x] M20-5 相容新增功能升 MINOR 至 v1.14.0，更新 AGENTS／README，隔離合成資料執行 pytest、Ruff、Vitest、TS／Vite、版本、畫面、Graphify、Windows EXE／Setup、自測與更新 E2E。
+- 當時 [x] M20-5 相容新增功能升 MINOR 至 v1.14.0，更新 AGENTS／README，隔離合成資料執行 pytest、Ruff、Vitest、TS／Vite、版本、畫面、Graphify、Windows EXE／Setup、自測與更新 E2E。
 - [ ] M20-6 實機 WebView2、LINE、Drive 及雙機同步人工驗收另列，合成資料不代替現場。
 - [x] M20-7 本輪全套 pytest 首跑 316 通過、2 失敗，M17 舊預期與已定案條件槽位衝突。更新失壓完整照片及壓力錶故障舊照片缺照斷言，另驗證一般尾註保留原槽位。合成畫面重現深色新增表單淺底白字，修正可讀性並測試建檔選擇、規則、配對與過期來源保護，重跑完整檢查。
 - [x] M20-8 聯動複核：清冊缺照篩選需涵蓋條件槽位；已開啟的統計頁於異常登記後重讀數字但保留篩選。確認不同根目錄或新舊照片不會誤存，舊資料庫首次開啟依條件重判既有索引，既有分類、資料庫與原圖保留。測試篩選、舊索引及狀態保護。
@@ -343,7 +403,7 @@ WebView2 隔離啟動已看到：版本與 schema 正常、2 個合成 root、�
 
 **啟動修復最終封裝紀錄**：`docs/launch-fix-windows-build-final.log` 實際到達 `Build OK`；該次 pytest **258 passed**、Vitest **121 passed／26 files**、Ruff check／format **86 files**、TypeScript／Vite、版本一致性、npm audit **0 vulnerabilities**、PyInstaller、繁中 Setup、EXE self-test 與 portable／installer／READY／HEALTHY／rollback／故障注入更新器 E2E 全通過。Graphify 最終 **1,208 nodes／3,182 edges／76 communities**。目前 EXE SHA256 `0BF3CE18533528A4E53AFAB18FEE2F48DE7A943DD5809091156AABE107566AD0`、Setup SHA256 `BB81F6F0EEADB390B593A4232D7447EDBE4B1717FD6FBE3DC2B1045981A949D6`。包內不含 A-K～A-S 尚未整併功能，不將「可打包／測試通過」當成完整最新版驗收。
 
-狀態：目前版本 v1.14.0 已正式發布，Release 連結及驗證證據見 R14，現場人工驗收另列。
+狀態：目前版本 v1.15.0 為本機開發版，上次正式 Release v1.14.0 的連結及驗證證據見 R14，現場人工驗收另列。
 
 ## 本輪施工：完成待辦（2026-11-14，使用者已要求「請完成TASKS任務」）
 

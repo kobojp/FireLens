@@ -1,10 +1,10 @@
-# FireLens 交接｜2026-12-26（台北時間）
+# FireLens 交接｜2026-12-27（台北時間）
 
-**交給下一個 AI 的第一件事是確認這份工作樹完整。** 最近一次需求是資料樹全部展開／收合及資訊欄預設隱藏、右側按鈕切換。保留資料樹 A 方案。年份、月份／批次、棟別使用由左往右淡出的霧藍、青綠、淡杏底色，未改變設備檔案操作或刪除流程。沒有正在修到一半的已知程式錯誤。發版依據見 TASKS 的 R14，接手前先核對 Git 提交及本機差異。
+**最近需求為照片瀏覽設備操作（TASKS 的 M21）。** 照片牆與左樹設備列可使用「移動設備」跨年、跨月份／批次、搜尋棟別及快速新增目的地，限同根目錄和類別。前端見 `frontend/src/DeviceMoveDialog.tsx`、`App.tsx`、`TreeView.tsx` 與 `api.ts`，後端見 `backend/app/main.py`、`tree_folders.py`。POST `/api/items/{item_id}/move` 使用 revision、year、period、building 預覽（省略 year 與 period 則沿用原批次），確認再附 preview_revision。開啟資料夾沿用 open-folder。保留尚未提交的新檔，勿用舊版覆蓋。
 
 ## 1. 可直接貼給接手 AI 的指令
 
-> 請先在我指定的 Orca 專案根目錄完整讀完 `AGENTS.md`、`TASKS.md`，再讀 `HANDOFF.md`、`SPEC.md`、`README.md` 的重複照片及資料樹段落。檔案太長請分段讀到末行。第一步只做下方唯讀盤點，依 PANEL、TINT、DEL、DIRECT、NOTE、TREE、DUP、CMP、PG、M20 十節核對目前程式、測試與尚未驗收事項。先回報目前工作樹、HEAD、原始碼版號、最後正式版、缺檔與未提交差異、目前阻礙、建議下一件事，到此停止。若拿到的只有舊提交，先指出遺失的路徑，不要用舊版覆蓋或重做。未收到新任務前不要動程式、資料、Git 或發版。後續有實作要求時仍要先寫 TASKS 並回讀，再測試及施工。
+> 請先在我指定的 Orca 專案根目錄完整讀完 `AGENTS.md`、`TASKS.md`，再讀 `HANDOFF.md`、`SPEC.md`、`README.md` 的重複照片及資料樹段落。檔案太長請分段讀到末行。第一步只做下方唯讀盤點，依 DEST、MOVE、PANEL、TINT、DEL、DIRECT、NOTE、TREE、DUP、CMP、PG、M20 十節核對目前程式、測試與尚未驗收事項。先回報目前工作樹、HEAD、原始碼版號、最後正式版、缺檔與未提交差異、目前阻礙、建議下一件事，到此停止。若拿到的只有舊提交，先指出遺失的路徑，不要用舊版覆蓋或重做。未收到新任務前不要動程式、資料、Git 或發版。後續有實作要求時仍要先寫 TASKS 並回讀，再測試及施工。
 
 在專案根目錄的 PowerShell 執行。指令不讀現場資料，也不需要連網。
 
@@ -30,14 +30,14 @@ npm.cmd -v
 | 項目 | 本次核對結果 |
 |---|---|
 | 唯一開發目錄 | 使用者指定的整併工作樹。請從 `git worktree list` 確認分支與路徑，不把個人絕對路徑寫進 Git。 |
-| 分支與基準 | 發版來源分支 `kobojp/滅火器燈具水帶管理照片`。發版前基準 `3772de3` 是歷史 v1.13.0 發布紀錄，已核對當時 origin/main 一致。 |
-| 工作目錄 | 原始碼 v1.14.0，SQLite schema 14。發版前核對有 49 個追蹤檔已修改、19 個未追蹤檔。以當下 git status 及 TASKS 為準。 |
+| 分支與基準 | 發版來源分支 `kobojp/滅火器燈具水帶管理照片`。本輪基準 `54e4f00`，正式 Release 見 R14。 |
+| 工作目錄 | 原始碼 v1.15.0 本機開發版，SQLite schema 14，M21 未發布。以當下 git status 及 TASKS 為準。 |
 | 另一工作樹 | 原始目錄的本機 main 在 `15796e4`，TASKS 仍為歷史 v1.12.0 開發狀態，簡短狀態 55 列，含其自己的後端、設定及 CI 修改。唯讀保留。兩處是同一 Git 儲存庫的不同工作樹，未提交檔案各自獨立。無證據可推論 Orca 何時或為何建立工作樹。 |
 | 正式發版 | [Release v1.14.0](https://github.com/kobojp/FireLens/releases/tag/v1.14.0) 指向 `4f37b1b`。已回讀 Latest 與五項資產並通過簽章及雜湊核對，正式雜湊與 CI 見 TASKS 的 R14。本次說明見 `docs/releases/v1.14.0.md`。 |
 
 **換對話請沿用同一資料夾。** 從其他機器接手請核對正式 Tag、下列來源及測試。檢查本機尚未提交的工作，不得直接覆蓋或清理另一工作樹。
 
-### 本輪新增來源清單（另有 HANDOFF.md 與 SPEC.md）
+### 上次 Release 新增來源清單（另有 HANDOFF.md 與 SPEC.md）
 
 ```text
 backend/app/tree_folders.py
@@ -94,7 +94,11 @@ tests/test_tree_folders.py
 
 ## 5. 證據與重跑方式
 
-**最近本機建置**見 TASKS「PANEL-3」及本機 `docs/panel-final.log`、`docs/panel-final.exit`。退出碼 0，pytest 346 通過、1 警告，Vitest 42 檔 255 通過。Ruff 格式 104 檔與 check、npm lint、TS／Vite、版本、隔離 EXE self-test、繁中 Setup、portable／installer 更新 READY／HEALTHY、7 種故障注入與復原通過。Graphify 1,508 節點、3,830 邊、91 社群。下表為發版前本機建置的 SHA-256。正式下載檔請以 TASKS 的 R14 為準。
+**最新 M21 本機驗證**見 TASKS 的 LINK 與 DEST。設定頁手動下載連結見 `frontend/src/SettingsView.tsx` 和 `frontend/src/updateLink.test.tsx`。最新輸出為 dist/FireLens.exe 與 dist/installer 下的同版號安裝包。dist/1.15.0/FireLens.exe 已同步至跨年版，舊同批次包保留為 FireLens.exe.same-batch.bak。若重新建置，請以 dist/FireLens.exe 為準。
+
+**先前 MOVE 驗證**見 TASKS 的 MOVE。合成資料測試曾發現異常路徑未更新，需對 item_relative_path 用設備完整路徑比對。外部新增照片必須先重掃。窄版工具請在 Edge 825×680 同時核對編號和按鈕。舊版 dist/FireLens.exe 被使用時，PyInstaller 會遇到 WinError 5。當時保留原程序，改用 dist/1.15.0/FireLens.exe，安裝包仍位於 dist/installer。勿拿舊執行檔驗收新版。
+
+**歷史 Release 前本機建置**見 TASKS「PANEL-3」及本機 `docs/panel-final.log`、`docs/panel-final.exit`。退出碼 0，pytest 346 通過、1 警告，Vitest 42 檔 255 通過。Ruff 格式 104 檔與 check、npm lint、TS／Vite、版本、隔離 EXE self-test、繁中 Setup、portable／installer 更新 READY／HEALTHY、7 種故障注入與復原通過。Graphify 1,508 節點、3,830 邊、91 社群。下表為發版前本機建置的 SHA-256。正式下載檔請以 TASKS 的 R14 為準。
 
 | 本機產物 | SHA-256 |
 |---|---|

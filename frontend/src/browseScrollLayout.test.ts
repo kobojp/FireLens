@@ -20,6 +20,13 @@ describe('M18-G independently scrolling photo-browser columns', () => {
     expect(css).toContain('.browse-layout .photo-panel > .panel-title > div { flex-wrap: wrap; }')
   })
 
+  it('leaves space for device codes and all four actions in a narrow tree', () => {
+    expect(css).toContain('.tree-view { container-type: inline-size;')
+    expect(css).toContain('@container (max-width: 265px)')
+    expect(css).toContain('.tree-children { margin-left: 4px; padding-left: 3px; }')
+    expect(css).toContain('.tree-item-row .tree-tools { display: grid; grid-template-columns: repeat(2, 24px); }')
+  })
+
   it('keeps tree title and search static while list itself scrolls', () => {
     expect(app).toContain('className="panel tree-panel"')
     expect(app).toContain('className="tree-search"')

@@ -84,6 +84,17 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
 
 export type DeleteConfirmation = { name: string; preview_revision: string; delete_contents: boolean }
 
+export type MoveDestination = { year: string, period: string, building: string }
+
+export type DeviceMovePlan = {
+  source: string
+  target: string
+  photos: number
+  files: number
+  revision?: string
+  warning?: string
+}
+
 export const api = {
   settings: () => request<AppSettings>('/api/settings'),
   oauthClientSettings: () => request<OAuthClientSettings>('/api/google-oauth-settings'),
@@ -280,6 +291,11 @@ export const api = {
   },
   deletePhoto: (photoId: number, revision?: string) => request<ItemDetail>(
     '/api/photos/' + photoId + (revision === undefined ? '' : '?revision=' + encodeURIComponent(revision)), { method: 'DELETE' }),
+  moveItemFolder: (itemId: number, revision: string, destination: MoveDestination, previewRevision?: string) =>
+    request<DeviceMovePlan>('/api/items/' + itemId + '/move', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ revision, ...destination, preview_revision: previewRevision }),
+    }),
   openItemFolder: (itemId: number, revision: string) => request<{ opened: boolean }>(
     '/api/items/' + itemId + '/open-folder?revision=' + encodeURIComponent(revision), { method: 'POST' }),
   previewPhotoRename: (photoId: number, targetFilename: string, reason = '人工重新命名') => request<PhotoRenamePreview>(

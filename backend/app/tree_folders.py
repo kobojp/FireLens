@@ -11,7 +11,12 @@ import stat
 from pathlib import Path
 
 from .duplicates import DuplicateError, comparison_folder
-from .folder_catalog import _save_folder_catalog, catalog_parts, load_folder_catalog
+from .folder_catalog import (
+    _save_folder_catalog,
+    catalog_parts,
+    load_folder_catalog,
+    register_building,
+)
 from .item_folders import validate_item_folder_name
 from .scanner import IMAGE_EXTENSIONS, _is_cloud_placeholder_stat
 from .shared_issues import record_renamed_item
@@ -70,7 +75,7 @@ def _protect_branch(conn, item):
         raise StorageConflict("年份、月份、棟別或層級不明的資料夾只能在完全空白時刪除")
 
 
-def check_device(conn, item, *, deleting):
+def check_device(conn, item, *, deleting, moving=False):
     relative = item["relative_path"]
     if len(Path(relative).parts) < 2 or Path(relative).name != item["code"]:
         raise StorageConflict("不可操作根目錄、類別或路徑不符的設備")
@@ -84,6 +89,8 @@ def check_device(conn, item, *, deleting):
             raise StorageConflict(f"設備含子資料夾或特殊檔案「{path.name}」，請先移出後再試")
         photo = known.pop(path.name, None)
         if photo is None:
+            if moving and path.suffix.lower() in IMAGE_EXTENSIONS:
+                raise StorageConflict("設備內有尚未納入索引的照片，請重新掃描後再移動")
             if not deleting:
                 continue
             if path.name.lower() != "desktop.ini":
@@ -153,15 +160,19 @@ def _snapshot(folder: Path, deleting: bool):
 def _move_index(conn, root_id, old, new, items, depth, value):
     prefix = old + "/"
     for row in items:
+        building = row["building"]
+        if depth == 4:
+            nested = Path(row["relative_path"][len(old) + 1 :]).parts[:-1]
+            building = " / ".join([value, *nested])
+        elif depth == 5:
+            building = value
         conn.execute(
             """UPDATE item SET relative_path=?,year=?,period=?,building=? WHERE id=?""",
             (
                 new + row["relative_path"][len(old) :],
                 value if depth == 2 else row["year"],
                 value if depth == 3 else row["period"],
-                " / ".join([value, *Path(row["relative_path"][len(old) + 1 :]).parts[:-1]])
-                if depth == 4
-                else row["building"],
+                building,
                 row["id"],
             ),
         )
@@ -177,11 +188,111 @@ def _move_index(conn, root_id, old, new, items, depth, value):
         ("photo_fingerprint", "relative_path"),
         ("slot_transfer_log", "item_relative_path"),
     ):
+        if depth == 5 and column == "item_relative_path":
+            conn.execute(
+                f"UPDATE {table} SET {column}=? WHERE root_id=? AND {column}=?",
+                (new, root_id, old),
+            )
+            continue
         conn.execute(
             f"""UPDATE {table} SET {column}=? || substr({column},?)
                       WHERE root_id=? AND substr({column},1,?)=?""",
             (new, len(old) + 1, root_id, len(prefix), prefix),
         )
+
+
+def move_device(conn, item, building, preview_revision, year=None, period=None):
+    """Resolve a complete tree destination within the source category."""
+    root_id = item["root_id"]
+    category = item["category_code"]
+    if (year is None) != (period is None):
+        raise StorageConflict("請同時選擇年份與月份或批次")
+    if year is None:
+        year, period = item["year"], item["period"]
+    code = _name(item["code"])
+    old = item["relative_path"]
+    prefix = [_name(item["category_name"]), _name(item["year"]), _name(item["period"])]
+    original = [_name(part) for part in item["building"].split(" / ")]
+    if old != "/".join([*prefix, *original, code]):
+        raise StorageConflict("設備路徑與資料樹不符，請重新掃描")
+    if (year, period, building) == (item["year"], item["period"], item["building"]):
+        raise StorageConflict("目的地與目前位置相同")
+    prefix = [prefix[0], _name(year), _name(period)]
+    nodes = build_tree(conn, root_id)
+    for key in (category, year, period, building):
+        branch = next((node for node in nodes if node["key"] == key), None)
+        if branch is None:
+            raise StorageConflict("找不到指定年份、月份或批次下的棟別，請重新整理資料樹")
+        nodes = branch["children"]
+    parent = "/".join([*prefix, *(_name(part) for part in building.split(" / "))])
+    new = parent + "/" + code
+    source = _check_folder(conn, root_id, old)
+    destination = _check_folder(conn, root_id, parent)
+    target = destination / code
+    if destination == source.parent or destination.is_relative_to(source):
+        raise StorageConflict("目的棟別與設備路徑衝突")
+    if any(p.name.casefold() == code.casefold() for p in destination.iterdir()):
+        raise StorageConflict("目的棟別已有同名檔案或設備，無法合併或覆蓋")
+    if conn.execute(
+        """SELECT 1 FROM item WHERE root_id=? AND
+           (relative_path IN (?,?) OR substr(relative_path,1,?)=? OR substr(relative_path,1,?)=?)
+           UNION ALL SELECT 1 FROM item_issue WHERE root_id=? AND item_relative_path=?""",
+        (root_id, parent, new, len(new) + 1, new + "/", len(old) + 1, old + "/", root_id, new),
+    ).fetchone():
+        raise StorageConflict("來源或目的地有衝突的設備或異常紀錄，請先核對")
+    _protect_branch(conn, item)
+    check_device(conn, item, deleting=False, moving=True)
+    snapshot, files = _snapshot(source, False)
+    dest_info = _stat(destination)
+    summary = {"source": old, "target": new, "photos": len(item["photos"]), "files": files}
+    token = hashlib.sha256(
+        json.dumps(
+            [
+                item["revision"],
+                summary,
+                snapshot,
+                dest_info.st_dev,
+                dest_info.st_ino,
+                dest_info.st_mtime_ns,
+            ]
+        ).encode()
+    ).hexdigest()
+    if preview_revision is None:
+        return {**summary, "revision": token}
+    if preview_revision != token:
+        raise StorageConflict("預覽後資料夾已變更，請重新預覽")
+
+    moved = False
+    try:
+        with conn:
+            # Windows rename is same-volume and fails if the target already exists.
+            os.rename(source, target)
+            moved = True
+            updated = {**item, "year": year, "period": period}
+            _move_index(conn, root_id, old, new, [updated], 5, building)
+            register_building(
+                conn, root_id, category, item["year"], item["period"], item["building"]
+            )
+            register_building(conn, root_id, category, year, period, building)
+            conn.execute(
+                "INSERT INTO audit_log(action,source_path,target_path,detail_json) VALUES(?,?,?,?)",
+                (
+                    "move_item_folder",
+                    old,
+                    new,
+                    json.dumps({"item_id": item["id"], **summary}, ensure_ascii=False),
+                ),
+            )
+    except (sqlite3.Error, OSError) as exc:
+        if moved:
+            try:
+                os.rename(target, source)
+            except OSError as rollback:
+                raise StorageError(
+                    "設備移動後無法回復，請停止操作並核對來源與目的資料夾"
+                ) from rollback
+        raise StorageConflict("無法移動設備，請確認權限、同名衝突與檔案占用") from exc
+    return summary
 
 
 def change_branch(conn, root_id, keys, new_name, revision=None):

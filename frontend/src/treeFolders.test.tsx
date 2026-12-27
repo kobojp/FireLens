@@ -27,12 +27,12 @@ it('sends the full path from each action without toggling or selecting a device'
     onToggle={toggle} onFolderAction={change} actionsDisabled={disabled} />))
   await render(false)
   const actions = container.querySelectorAll<HTMLButtonElement>('.tree-tools button')
-  expect(actions).toHaveLength(8)
+  expect(actions).toHaveLength(10)
   for (const [index, button] of Array.from(actions).entries()) {
     button.click()
-    const branch = path.slice(0, 2 + Math.floor(index / 2))
+    const branch = path.slice(0, Math.min(path.length, 2 + Math.floor(index / 2)))
     expect(button.getAttribute('aria-label')).toContain(branch.at(-1)?.label)
-    expect(change).toHaveBeenLastCalledWith(branch, index % 2 ? 'delete' : 'rename')
+    expect(change).toHaveBeenLastCalledWith(branch, index >= 6 ? ['rename', 'move', 'open', 'delete'][index - 6] : index % 2 ? 'delete' : 'rename')
   }
   expect(select).not.toHaveBeenCalled()
   expect(add).not.toHaveBeenCalled()
@@ -40,7 +40,7 @@ it('sends the full path from each action without toggling or selecting a device'
   expect(container.querySelector('button button')).toBeNull()
   expect(container.querySelector('.tree-item-row small')?.textContent).toBe('3')
   await render(true)
-  expect(container.querySelectorAll('.tree-tools button:disabled')).toHaveLength(8)
+  expect(container.querySelectorAll('.tree-tools button:disabled')).toHaveLength(10)
   await act(async () => app.unmount())
 })
 

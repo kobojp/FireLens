@@ -700,6 +700,13 @@ export function SettingsView({
           <p className="help-text">{updateStatus.install_reason}</p>
           {updateStatus.notes && <p className="help-text" style={{ whiteSpace: 'pre-wrap' }}>{updateStatus.notes}</p>}
         </div>}
+        <p className="manual-update">
+          如果無法線上更新，請前往{' '}
+          <a href="https://github.com/kobojp/FireLens/releases" target="_blank" rel="noopener noreferrer">
+            GitHub Releases<span aria-hidden="true"> ↗</span>
+          </a>{' '}
+          手動下載最新版本。
+        </p>
       </section>}
 
       {appInfo && <section className="panel-card settings-card">

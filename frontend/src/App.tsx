@@ -4,7 +4,7 @@ import { FolderIssue, folderIssue, suggestions } from './FolderIssue'
 import { confirmDialog, ModalBackdrop } from './AppDialog'
 import { FloatingScan, StartupScanPrompt, type DirectScan } from './StartupDuplicateScan'
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from 'react'
-import { api, ApiError, type DeleteConfirmation } from './api'
+import { api, ApiError, type DeleteConfirmation, type MoveDestination } from './api'
 import { initialNewItemPanelOpen, newItemPanelButtonText } from './newItemPanel'
 import { displaySlotsForItem, photosForSlot, slotAllowsAdditional, unmappedPhotos } from './slots'
 import { fromPaste, hasDesktopClipboardBridge, readDesktopClipboardImage } from './clipboardImage'
@@ -14,6 +14,7 @@ import {
   allBranchKeys, branchPathKey, countByStatus, countItems, itemBranchPath,
   revealCreatedBranch, toggleTreeBranch, updateBranchPaths,
 } from './tree'
+import { DeviceMoveDialog } from './DeviceMoveDialog'
 import { TreeView } from './TreeView'
 import type { TreeCreatePath, FolderAction } from './TreeView'
 import { ReconcileView } from './ReconcileView'
@@ -364,6 +365,7 @@ export default function App() {
     logId: number; itemId: number; rootId: number; source: string; target: string
   } | null>(null)
   const [folderToDelete, setFolderToDelete] = useState<ItemDetail | null>(null)
+  const [folderMove, setFolderMove] = useState<ItemDetail | null>(null)
   const [folderRename, setFolderRename] = useState<ItemDetail | null>(null)
   const [newFolderName, setNewFolderName] = useState('')
   const [issueLabels, setIssueLabels] = useState<IssueLabel[]>([])
@@ -450,7 +452,7 @@ export default function App() {
     && rootStatusInfo?.connected === true && !busy && !scanRunning && scanGuideTicket === null
     && scanJob?.state !== 'cancelled' && scanJob?.state !== 'error'
     && !preview && !pasteSlot && !showPasteHelp && !pendingPaste && !duplicateUpload && !indexRequired
-    && !photoToDelete && !renameDialog && !slotTransfer && !folderToDelete && !folderRename && !branchRename && !treeCreatePath
+    && !photoToDelete && !renameDialog && !slotTransfer && !folderToDelete && !folderRename && !folderMove && !branchRename && !treeCreatePath
   useEffect(() => {
     if (showStartupReadiness && rootId !== null) readinessPrompted.current.add(rootId)
   }, [showStartupReadiness, rootId])
@@ -508,6 +510,36 @@ export default function App() {
     finally { setBusy(false) }
   }
 
+  async function openDeviceFolder(detail: ItemDetail) {
+    setError('')
+    try {
+      if (!detail.revision) throw new Error('請重新選取設備後再試')
+      await api.openItemFolder(detail.id, detail.revision)
+    } catch (err) {
+      if (activeRootRef.current === detail.root_id) setError(err instanceof Error ? err.message : '無法開啟設備資料夾')
+    }
+  }
+
+  async function afterDeviceMove(detail: ItemDetail, { year, period, building }: MoveDestination, warning?: string) {
+    const id = detail.root_id
+    if (activeRootRef.current !== id) return
+    setFolderMove(null)
+    setLastRename(previous => previous?.itemId === detail.id ? null : previous)
+    setBusy(true)
+    setIssueRevision(n => n + 1)
+    setCacheMessage(`已將 ${detail.code} 移至 ${year} / ${period} / ${building}。`)
+    setError(warning ?? '')
+    try {
+      await refreshTree(id)
+      if (activeRootRef.current !== id) return
+      setTreeQuery('')
+      focusCreatedTreePath(id, itemBranchPath(detail.category_code, year, period, building, detail.id))
+      await selectItem({ type: 'item', id: detail.id, key: String(detail.id), label: detail.code })
+    } catch {
+      if (activeRootRef.current === id) setError([warning, '設備已移動，畫面更新失敗，請重新掃描。'].filter(Boolean).join(' '))
+    } finally { setBusy(false) }
+  }
+
   async function openTreeAction(path: TreeCreatePath, action: FolderAction) {
     if (busy || scanRunning || rootId === null) return
     const node = path[path.length - 1]
@@ -528,7 +560,11 @@ export default function App() {
           detail.year !== path[1].key || detail.period !== path[2].key || detail.building !== path[3].key) {
         throw new Error('資料樹已變更，請重新掃描')
       }
-      if (action === 'delete') {
+      if (action === 'open') {
+        await openDeviceFolder(detail)
+      } else if (action === 'move') {
+        setFolderMove(detail)
+      } else if (action === 'delete') {
         setFolderToDelete(detail)
       } else {
         setSyncDialog(true)
@@ -734,6 +770,7 @@ export default function App() {
     activeRootRef.current = rootId
     setBranchRename(null)
     setFolderRename(null)
+    setFolderMove(null)
     setFolderToDelete(null)
     readinessRequest.current += 1
     setStartupReadiness(null)
@@ -1590,7 +1627,7 @@ export default function App() {
       <header className="topbar">
         <div>
           <strong>FireLens</strong>
-          <span>照片管理、核對與離線工作 · v{appInfo?.version ?? '1.14.0'}</span>
+          <span>照片管理、核對與離線工作 · v{appInfo?.version ?? '1.15.0'}</span>
         </div>
         <div className="root-controls">
           <label htmlFor="root-select">根目錄</label>
@@ -1817,6 +1854,10 @@ export default function App() {
                     更改名稱
                   </button>
                 )}
+                {item && (
+                  <button type="button" className="secondary-button" onClick={() => { setError(''); setFolderMove(item) }}
+                    disabled={busy || scanRunning || rootStatusInfo?.connected === false}>移動設備</button>
+                )}
               </div>
               {item && <small>{item.category_name} · {item.building}</small>}
             </div>
@@ -1836,6 +1877,8 @@ export default function App() {
                       disabled={busy || scanRunning}
                       onClick={() => void undoLastSlotTransfer()}>復原上次照片交換</button>
                   )}
+                  <button type="button" className="secondary-button" onClick={() => void openDeviceFolder(item)}
+                    disabled={busy || scanRunning || rootStatusInfo?.connected === false}>開啟資料夾</button>
                   <button type="button" className="danger-button" onClick={() => { setError(''); setFolderToDelete(item) }} disabled={busy || scanRunning || rootStatusInfo?.connected === false}>
                     刪除
                   </button>
@@ -2363,6 +2406,14 @@ export default function App() {
             </div>
           </section>
         </ModalBackdrop>
+      )}
+
+      {folderMove && folderMove.root_id === rootId && (
+        <DeviceMoveDialog key={folderMove.id} item={folderMove} nodes={nodes}
+          disabled={busy || scanRunning || rootStatusInfo?.connected === false}
+          onClose={() => setFolderMove(null)}
+          refresh={() => refreshTree(folderMove.root_id)}
+          onMoved={(destination, warning) => void afterDeviceMove(folderMove, destination, warning)} />
       )}
 
       {folderRename && (

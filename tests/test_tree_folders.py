@@ -363,3 +363,169 @@ def test_nonempty_branch_never_accepts_delete_contents(api_library, depth):
             == 409
         )
         assert photo.exists() and ini.exists()
+
+
+def move_request(client, conn, building="新樓"):
+    item_id = conn.execute("SELECT id FROM item WHERE code='三-07-25'").fetchone()[0]
+    item = client.get(f"/api/items/{item_id}").json()
+    return f"/api/items/{item_id}/move", {"revision": item["revision"], "building": building}, item
+
+
+def test_move_equipment_keeps_ids_files_issue_and_empty_source(api_library, monkeypatch):
+    client, conn, root, source = api_library
+    create_building_folder(conn, 1, "extinguisher", "2026年", "11月", "新樓")
+    with conn:
+        conn.execute("INSERT INTO issue_label(name) VALUES('測試移動')")
+        conn.execute("""INSERT INTO item_issue(
+            root_id,item_relative_path,category_code,device_code,label_id)
+          SELECT root_id,relative_path,'extinguisher',code,
+             (SELECT id FROM issue_label WHERE name='測試移動')
+          FROM item WHERE code='三-07-25'""")
+    index_photos(conn, 1)
+    url, body, item = move_request(client, conn)
+    target = source.parent.parent / "新樓" / source.name
+    photo = source / "編號.jpg"
+    before = (photo.read_bytes(), photo.stat().st_mtime_ns)
+    preview = client.post(url, json=body)
+    assert preview.status_code == 200, preview.text
+    assert preview.json()["source"] == item["relative_path"]
+    assert preview.json()["target"] == target.relative_to(root).as_posix()
+    assert preview.json()["photos"] == 1 and source.exists() and not target.exists()
+    body["preview_revision"] = preview.json()["revision"]
+    moved = client.post(url, json=body)
+    assert moved.status_code == 200, moved.text
+    assert not source.exists() and source.parent.is_dir()
+    assert (
+        target.joinpath(photo.name).read_bytes(),
+        target.joinpath(photo.name).stat().st_mtime_ns,
+    ) == before
+    assert client.post(url, json=body).status_code == 409
+    scan_root(conn, 1)
+    updated = client.get(url[:-5]).json()
+    assert updated["building"] == "新樓" and updated["id"] == item["id"]
+    assert updated["photos"][0]["id"] == item["photos"][0]["id"]
+    assert (
+        conn.execute("SELECT item_relative_path FROM item_issue").fetchone()[0]
+        == updated["relative_path"]
+    )
+    assert conn.execute(
+        "SELECT 1 FROM photo_fingerprint WHERE relative_path=?",
+        (updated["photos"][0]["relative_path"],),
+    ).fetchone()
+    assert conn.execute("SELECT 1 FROM audit_log WHERE action='move_item_folder'").fetchone()
+    assert "三館" in labels(build_tree(conn, 1))
+    assert not conn.execute("SELECT 1 FROM item WHERE code='三館'").fetchone()
+    opened = []
+    monkeypatch.setattr("os.startfile", opened.append, raising=False)
+    assert (
+        client.post(url[:-5] + "/open-folder", params={"revision": item["revision"]}).status_code
+        == 409
+    )
+    assert (
+        client.post(url[:-5] + "/open-folder", params={"revision": updated["revision"]}).status_code
+        == 200
+    )
+    assert opened == [str(target)]
+
+
+def test_move_only_real_buildings_and_recheck_before_rename(api_library, monkeypatch):
+    client, conn, root, source = api_library
+    dest = source.parent.parent / "新樓" / "燈區"
+    (dest / "已有設備").mkdir(parents=True)
+    scan_root(conn, 1)
+    url, body, item = move_request(client, conn, "新樓 / 燈區")
+    for invalid in ["三館", "(未分棟)", "新樓", "../其他", "新樓 / ..", "新樓/燈區", "未知"]:
+        assert client.post(url, json={**body, "building": invalid}).status_code == 409
+    assert client.post(url, json={**body, "root_id": 2}).status_code == 422
+    preview = client.post(url, json=body)
+    assert preview.status_code == 200, preview.text
+    token = preview.json()["revision"]
+    target = dest / source.name
+    target.mkdir()
+    assert client.post(url, json={**body, "preview_revision": token}).status_code == 409
+    target.rmdir()
+    (source / "新增.jpg").write_bytes(b"test")
+    assert client.post(url, json={**body, "preview_revision": token}).status_code == 409
+    (source / "新增.jpg").unlink()
+    (source / "子目錄").mkdir()
+    assert client.post(url, json=body).status_code == 409
+    (source / "子目錄").rmdir()
+    with monkeypatch.context() as m:
+        m.setattr("backend.app.main.quality_job_status", lambda _: {"state": "running"})
+        assert client.post(url, json=body).status_code == 409
+    token = client.post(url, json=body).json()["revision"]
+    with conn:
+        conn.execute("""CREATE TRIGGER reject_move BEFORE UPDATE ON item
+        BEGIN SELECT RAISE(ABORT,'rollback'); END""")
+    assert client.post(url, json={**body, "preview_revision": token}).status_code == 409
+    assert source.exists() and not target.exists()
+    assert client.get(url[:-5]).json()["relative_path"] == item["relative_path"]
+    with conn:
+        conn.execute("DROP TRIGGER reject_move")
+    token = client.post(url, json=body).json()["revision"]
+    assert client.post(url, json={**body, "preview_revision": token}).status_code == 200
+    assert target.exists() and client.get(url[:-5]).json()["building"] == "新樓 / 燈區"
+
+
+@pytest.mark.parametrize("category", ["放置盒", "燈具", "水帶"])
+def test_move_across_registered_buildings_in_same_batch(api_library, category):
+    client, conn, root, _ = api_library
+    batch = root / category / "2026年" / "11月份更換"
+    source = batch / "中正樓" / "燈區" / "A-01"
+    source.mkdir(parents=True)
+    (source / "前.jpg").write_bytes(b"test")
+    (source / "desktop.ini").write_bytes(b"system")
+    (batch / "新樓" / "A-02").mkdir(parents=True)
+    (batch.parent / "12月份更換" / "另一棟" / "A-03").mkdir(parents=True)
+    scan_root(conn, 1)
+    iid = conn.execute("SELECT id FROM item WHERE code='A-01'").fetchone()[0]
+    url = f"/api/items/{iid}/move"
+    item = client.get(f"/api/items/{iid}").json()
+    body = {"revision": item["revision"], "building": "新樓"}
+    assert client.post(url, json={**body, "building": "另一棟"}).status_code == 409
+    (source / "遺漏.jpg").write_bytes(b"unindexed")
+    assert client.post(url, json=body).status_code == 409
+    (source / "遺漏.jpg").unlink()
+    plan = client.post(url, json=body).json()
+    assert plan["photos"] == 1 and plan["files"] == 2
+    assert client.post(url, json={**body, "preview_revision": plan["revision"]}).status_code == 200
+    scan_root(conn, 1)
+    assert client.get(f"/api/items/{iid}").json()["building"] == "新樓"
+    assert (batch / "新樓" / source.name / "desktop.ini").read_bytes() == b"system"
+    assert "中正樓 / 燈區" in labels(build_tree(conn, 1))
+
+
+def test_move_year_and_batch_round_trip(api_library):
+    client, conn, root, source = api_library
+    for year, period in [("2027年", "1月份更換"), ("2026年", "特別批次")]:
+        create_building_folder(conn, 1, "extinguisher", year, period, "三館")
+    url, body, item = move_request(client, conn, "三館")
+    assert client.post(url, json={**body, "year": "2027年"}).status_code == 409
+    for year, period in [("2027年", "1月份更換"), ("2026年", "特別批次"), ("2026年", "11月")]:
+        data = {**body, "revision": item["revision"], "year": year, "period": period}
+        plan = client.post(url, json=data)
+        assert plan.status_code == 200, plan.text
+        move = {**data, "preview_revision": plan.json()["revision"]}
+        if year == "2027年":
+            assert (
+                client.post(url, json={**move, "year": "2026年", "period": "特別批次"}).status_code
+                == 409
+            )
+        assert client.post(url, json=move).status_code == 200
+        item = client.get(url[:-5]).json()
+        assert (item["year"], item["period"], item["building"]) == (year, period, "三館")
+        assert item["relative_path"] == plan.json()["target"]
+        assert (root / item["relative_path"] / "編號.jpg").is_file()
+        scan_root(conn, 1)
+        assert client.get(url[:-5]).json()["relative_path"] == item["relative_path"]
+    assert source.is_dir()
+
+
+def test_destination_creation_blocked_during_scan(api_library, monkeypatch):
+    client, _, root, _ = api_library
+    monkeypatch.setattr("backend.app.main.quality_job_status", lambda _: {"state": "running"})
+    data = {"root_id": 1, "category_code": "extinguisher"}
+    for level, value in [("year", "2030年"), ("period", "1月份更換"), ("building", "測試棟")]:
+        data[level] = value
+        assert client.post("/api/folders/" + level, json=data).status_code == 409
+    assert not (root / "滅火器" / "2030年").exists()

@@ -9,6 +9,8 @@ import type { DuplicateJob, DuplicateReadiness, TreeNode } from './types'
 
 const control = vi.hoisted(() => ({ automatic: false, connected: true, scan: 'idle', pending: 12, duplicate: 'idle', lastScan: null as string | null }))
 vi.mock('./api', () => ({ api: {
+  item: vi.fn(), moveItemFolder: vi.fn(), openItemFolder: vi.fn(),
+  recentSlotTransfers: vi.fn(async () => []), itemIssue: vi.fn(async () => ({ label_id: null })),
   listRoots: vi.fn(async () => [{ id: 1, label: '甲照片' }, { id: 2, label: '乙照片' }]),
   issueLabels: vi.fn(async () => []), categories: vi.fn(async () => []), tree: vi.fn(async () => []),
   settings: vi.fn(async () => ({ auto_scan_on_start: control.automatic, auto_scan_min_interval_minutes: 5,
@@ -68,6 +70,70 @@ function demoTree(): TreeNode[] {
     ],
   })) }]
 }
+
+it('opens the indexed device, previews a building and only moves on confirmation', async () => {
+  control.pending = 0
+  const nodes = demoTree()
+  const buildings = nodes[0].children![0].children![0].children!
+  const name = '新樓 / 燈區'
+  const target: TreeNode = { type: 'building', label: name, key: name, children: [] }
+  buildings.push(target)
+  const item = { id: 2026, root_id: 1, category_id: 2, category_name: '放置盒', category_code: 'box',
+    year: '2026年', period: '1月', building: '中正樓', code: '2026年設備', revision: 'before',
+    relative_path: '放置盒/2026年/1月/中正樓/2026年設備', slots: ['前'], custom_slots: [],
+    photos: [], filename_aliases: {}, photo_count: 0, status: 'empty' }
+  const moved = { ...item, building: name, revision: 'after', relative_path: '放置盒/2026年/1月/新樓/燈區/2026年設備' }
+  const other = nodes[0].children![1].children!
+  for (const key of ['特殊批次', '10月份更換', '2月份更換']) other.push({ type: 'period', key, label: key, children: [] })
+  const after = structuredClone(nodes)
+  const dest = after[0].children![0].children![0].children!
+  dest[1].children = dest[0].children
+  dest[0].children = []
+  vi.mocked(api.tree).mockResolvedValueOnce(nodes).mockResolvedValueOnce(after)
+  vi.mocked(api.item).mockResolvedValueOnce(item).mockResolvedValueOnce(moved)
+  vi.mocked(api.openItemFolder).mockResolvedValueOnce({ opened: true })
+  const preview = { source: item.relative_path, target: moved.relative_path, photos: 0, files: 0, revision: 'token' }
+  vi.mocked(api.moveItemFolder).mockResolvedValue(preview)
+  await render()
+  await click('全部展開')
+  await click('2026年設備')
+  await click('開啟資料夾')
+  expect(api.openItemFolder).toHaveBeenCalledWith(2026, 'before')
+  for (const action of ['取消', '確認移動']) {
+    await click('移動設備')
+    const [year, period, select] = dialog()!.querySelectorAll('select')
+    expect(year.value).toBe('2026年')
+    expect(period.value).toBe('1月')
+    expect(select.value).toBe('中正樓')
+    expect(dialog()!.querySelector<HTMLButtonElement>('.primary-button')?.disabled).toBe(true)
+    expect(Array.from(select.options, option => option.value)).toEqual(['', '中正樓', name])
+    await act(async () => { select.value = name; select.dispatchEvent(new Event('change', { bubbles: true })) })
+    expect(dialog()?.textContent).toContain(moved.relative_path)
+    expect(api.moveItemFolder).toHaveBeenLastCalledWith(2026, 'before', { year: '2026年', period: '1月', building: name })
+    await click(action)
+    if (action === '取消') expect(api.moveItemFolder).toHaveBeenCalledOnce()
+  }
+  expect(api.moveItemFolder).toHaveBeenLastCalledWith(2026, 'before', { year: '2026年', period: '1月', building: name }, 'token')
+  expect(container.querySelector('.folder-heading')?.textContent).toContain(name)
+  expect(container.querySelector('.tree-item.selected')?.textContent).toContain(item.code)
+  await click('移動設備')
+  const [year, period, building] = dialog()!.querySelectorAll('select')
+  const choose = async (field: HTMLSelectElement, value: string) => act(async () => {
+    field.value = value
+    field.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await choose(year, '2027年')
+  expect([period.value, building.value]).toEqual(['', ''])
+  expect(Array.from(period.options, option => option.value)).toEqual(['', '1月', '2月份更換', '10月份更換', '特殊批次'])
+  await choose(period, '1月')
+  await choose(building, '中正樓')
+  expect(dialog()?.textContent).toContain('跨年度')
+  expect(api.moveItemFolder).toHaveBeenLastCalledWith(2026, 'after', {year: '2027年', period: '1月', building: '中正樓'})
+  await choose(period, '特殊批次')
+  expect(dialog()?.textContent).toContain('尚未建立棟別')
+  expect(dialog()!.querySelector<HTMLButtonElement>('.primary-button')?.disabled).toBe(true)
+  await click('取消')
+})
 
 it('expands and collapses just the current tree, including temporary search results', async () => {
   control.pending = 0

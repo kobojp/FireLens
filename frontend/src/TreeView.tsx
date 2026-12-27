@@ -33,7 +33,7 @@ const ADD_LABELS: Record<string, string> = {
   building: '新增設備編號',
 }
 
-export type FolderAction = 'rename' | 'delete'
+export type FolderAction = 'rename' | 'move' | 'open' | 'delete'
 
 function FolderButtons({ path, onFolderAction, actionsDisabled }: Pick<Props, 'onFolderAction' | 'actionsDisabled'> & {
   path: TreeCreatePath
@@ -41,9 +41,14 @@ function FolderButtons({ path, onFolderAction, actionsDisabled }: Pick<Props, 'o
   const node = path[path.length - 1]
   if (!onFolderAction || node.type === 'category') return null
   if (node.type !== 'item' && path.some(n => ['(未分類)', '(未分棟)'].includes(n.label))) return null
+  const actions: FolderAction[] = node.type === 'item' ? ['rename', 'move', 'open', 'delete'] : ['rename', 'delete']
+  const titles = {
+    rename: '更改資料夾名稱', move: '移動設備', open: '開啟資料夾',
+    delete: node.type === 'item' ? '刪除設備資料夾' : '刪除空資料夾',
+  }
   return <span className="tree-tools">
-    {(['rename', 'delete'] as const).map(action => {
-      const title = action === 'rename' ? '更改資料夾名稱' : node.type === 'item' ? '刪除設備資料夾' : '刪除空資料夾'
+    {actions.map(action => {
+      const title = titles[action]
       return <button key={action} type="button" className={'tree-' + action} title={title}
         aria-label={node.label + '：' + title} disabled={actionsDisabled}
         onClick={event => {
@@ -53,9 +58,10 @@ function FolderButtons({ path, onFolderAction, actionsDisabled }: Pick<Props, 'o
         }}>
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor"
           strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          {action === 'rename'
-            ? <path d="M4 16 16.5 3.5a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4" />
-            : <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />}
+          {action === 'move' && <path d="M4 4v10a2 2 0 0 0 2 2h14m-6-6 6 6-6 6" />}
+          {action === 'open' && <path d="M3 19V5a1 1 0 0 1 1-1h5l3 3h7a1 1 0 0 1 1 1v3M3 19l3-8h16l-3 8z" />}
+          {action === 'rename' && <path d="M4 16 16.5 3.5a2.8 2.8 0 0 1 4 4L8 20l-5 1zM14 6l4 4" />}
+          {action === 'delete' && <path d="M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7" />}
         </svg>
       </button>
     })}
