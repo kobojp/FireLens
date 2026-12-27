@@ -1,6 +1,6 @@
 # FireLens 交接｜2026-12-27（台北時間）
 
-**最近需求為照片瀏覽設備操作（TASKS 的 M21）。** 照片牆與左樹設備列可使用「移動設備」跨年、跨月份／批次、搜尋棟別及快速新增目的地，限同根目錄和類別。前端見 `frontend/src/DeviceMoveDialog.tsx`、`App.tsx`、`TreeView.tsx` 與 `api.ts`，後端見 `backend/app/main.py`、`tree_folders.py`。POST `/api/items/{item_id}/move` 使用 revision、year、period、building 預覽（省略 year 與 period 則沿用原批次），確認再附 preview_revision。開啟資料夾沿用 open-folder。保留尚未提交的新檔，勿用舊版覆蓋。
+**最近需求為照片瀏覽設備操作（TASKS 的 M21）。** 照片牆與左樹設備列可使用「移動設備」跨年、跨月份／批次、搜尋棟別及快速新增目的地，限同根目錄和類別。前端見 `frontend/src/DeviceMoveDialog.tsx`、`App.tsx`、`TreeView.tsx` 與 `api.ts`，後端見 `backend/app/main.py`、`tree_folders.py`。POST `/api/items/{item_id}/move` 使用 revision、year、period、building 預覽（省略 year 與 period 則沿用原批次），確認再附 preview_revision。開啟資料夾沿用 open-folder。使用同版號開發包時需手動換用正式版。
 
 ## 1. 可直接貼給接手 AI 的指令
 
@@ -30,10 +30,10 @@ npm.cmd -v
 | 項目 | 本次核對結果 |
 |---|---|
 | 唯一開發目錄 | 使用者指定的整併工作樹。請從 `git worktree list` 確認分支與路徑，不把個人絕對路徑寫進 Git。 |
-| 分支與基準 | 發版來源分支 `kobojp/滅火器燈具水帶管理照片`。本輪基準 `54e4f00`，正式 Release 見 R14。 |
-| 工作目錄 | 原始碼 v1.15.0 本機開發版，SQLite schema 14，M21 未發布。以當下 git status 及 TASKS 為準。 |
+| 分支與基準 | 發版來源分支 `kobojp/滅火器燈具水帶管理照片`。正式 Release 提交 `0f10bd6`，見 R15。 |
+| 工作目錄 | 原始碼 v1.15.0，SQLite schema 14，M21 已發布。以當下 git status 及 TASKS 為準。 |
 | 另一工作樹 | 原始目錄的本機 main 在 `15796e4`，TASKS 仍為歷史 v1.12.0 開發狀態，簡短狀態 55 列，含其自己的後端、設定及 CI 修改。唯讀保留。兩處是同一 Git 儲存庫的不同工作樹，未提交檔案各自獨立。無證據可推論 Orca 何時或為何建立工作樹。 |
-| 正式發版 | [Release v1.14.0](https://github.com/kobojp/FireLens/releases/tag/v1.14.0) 指向 `4f37b1b`。已回讀 Latest 與五項資產並通過簽章及雜湊核對，正式雜湊與 CI 見 TASKS 的 R14。本次說明見 `docs/releases/v1.14.0.md`。 |
+| 正式發版 | [Release v1.15.0](https://github.com/kobojp/FireLens/releases/tag/v1.15.0) 指向 `0f10bd6`。已回讀 Latest 與五項資產並通過簽章及雜湊核對，正式雜湊與 CI 見 TASKS 的 R15。本次說明見 `docs/releases/v1.15.0.md`。 |
 
 **換對話請沿用同一資料夾。** 從其他機器接手請核對正式 Tag、下列來源及測試。檢查本機尚未提交的工作，不得直接覆蓋或清理另一工作樹。
 
